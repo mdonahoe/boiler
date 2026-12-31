@@ -45,7 +45,8 @@ commands that mention a path inside this repo (it assumes a checkout named `boil
 
 ## Results
 
-See [results-bash.md](results-bash.md).
+- [results-git.md](results-git.md): the fair test, on a project boil had never seen
+- [results-bash.md](results-bash.md)
 
 ## Tasks
 
@@ -54,10 +55,11 @@ See [results-bash.md](results-bash.md).
 | `tree-sitter` | printing query matches | 73,173 | 179 | yes |
 | `bash` | non-interactive scripts | 675,471 | 92 | yes |
 | `jq` | `jq .` | 69,026 | 350 | yes |
-| `git` | `git log --oneline` | 1,214,977 | 47 | **no: held out** |
+| `git` | `git log --oneline` | 1,214,645 | 47 | not before [its comparison](results-git.md) |
 
 A comparison only says something fair about boil on a held-out task. Don't run boil
-on one until boil is finished, and update the table once that has happened.
+on one until boil is finished, and update the table once that has happened. None is
+left now: a changed boil needs a new task.
 
 ## Adding a task
 
