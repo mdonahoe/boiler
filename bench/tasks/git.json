@@ -1,0 +1,29 @@
+{
+  "repository": "https://github.com/git/git",
+  "tag": "v2.52.0",
+  "commit": "9a2fb147f2c61d0cab52c883e7e26f5b7948e3ed",
+  "prepare": "bench/tasks/git/prepare.sh",
+  "add_files": [
+    "bench/tasks/git/test_log.py",
+    "bench/tasks/git/test_log.txt"
+  ],
+  "test_command": "python3 test_log.py",
+  "protected": [
+    "test_log.py",
+    "test_log.txt"
+  ],
+  "vendored": [],
+  "hidden_tests": "bench/tasks/git/hidden.py",
+  "features": [
+    "`make git` builds the `git` binary, using the settings in `config.mak`.",
+    "`git log --oneline`, with no other arguments and its output going to a pipe or file, prints exactly what it does now and has the same exit status. The hidden tests run it in other repositories.",
+    "It works in any ordinary SHA-1 repository: loose and packed objects (including deltas and several packs), loose and packed refs, a detached HEAD, merges, unusual dates, and any commit message, including other encodings, long or empty ones.",
+    "It works from the top directory, a subdirectory, a linked worktree and a bare repository, and fails as it does now outside a repository or when there are no commits."
+  ],
+  "not_needed": [
+    "Every other command, and every other option or argument of `git log`: diffs, paths, revisions, formats, graphs, searching.",
+    "Anything that writes to a repository, uses the network or runs another program.",
+    "Pagers, colour, decoration, mailmaps, notes, replacement objects, shallow or partial clones, SHA-256, reftable, reading commit-graph files, and user configuration.",
+    "Translations, documentation, git's own test suite, scripts, contrib, Rust code, other build systems, installing, and support for other platforms."
+  ]
+}

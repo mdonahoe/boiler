@@ -47,9 +47,22 @@ commands that mention a path inside this repo (it assumes a checkout named `boil
 
 See [results-bash.md](results-bash.md).
 
+## Tasks
+
+| Task | Keep only | Lines | Hidden cases | Used while changing boil? |
+|---|---|---|---|---|
+| `tree-sitter` | printing query matches | 73,173 | 179 | yes |
+| `bash` | non-interactive scripts | 675,471 | 92 | yes |
+| `jq` | `jq .` | 69,026 | 350 | yes |
+| `git` | `git log --oneline` | 1,214,977 | 47 | **no: held out** |
+
+A comparison only says something fair about boil on a held-out task. Don't run boil
+on one until boil is finished, and update the table once that has happened.
+
 ## Adding a task
 
-Add `tasks/NAME.json` with the source directory, test command, protected files,
+Add `tasks/NAME.json` with the source directory (or `repository`, `tag` and `commit`,
+which are downloaded to `~/.cache/boil-bench` when first needed), test command, protected files,
 vendored globs, and the features to keep. `hidden_tests` is a script that takes
 the original and submitted directories and prints
 `{"passed": n, "total": n, "failures": []}`.

@@ -37,6 +37,8 @@ NOT_CODE = {".md", ".txt", ".log", ".json", ".lock", ".svg", ".html", ".css"}
 C_COMMENTS = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|//[^\n]*|/\*.*?\*/', re.S)
 HASH_COMMENTS = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|(?:^|(?<=\s))#[^\n]*', re.M)
 
+CACHE_DIR = os.environ.get("BOIL_BENCH_CACHE", os.path.expanduser("~/.cache/boil-bench"))
+
 
 def load_task(name):
     with open(os.path.join(BENCH_DIR, "tasks", name + ".json")) as f:
@@ -81,9 +83,30 @@ def measure(directory, task):
     return result
 
 
+def download(task):
+    """Fetch the exact version a task names, once, and return its directory."""
+    name = task["repository"].rstrip("/").split("/")[-1] + "-" + task["tag"]
+    path = os.path.join(CACHE_DIR, name)
+    if not os.path.isdir(path):
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", task["tag"], "-c", "advice.detachedHead=false",
+                        task["repository"], path], cwd="/", check=True, env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"})
+    found = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=path, text=True).strip()
+    if found != task["commit"]:
+        raise RuntimeError(f"{task['tag']} is {found}, not {task['commit']}: the tag has moved")
+    return path
+
+
 def make_original(task, directory):
     """Create the project as the agent first sees it."""
-    shutil.copytree(os.path.join(BOILER_DIR, task["source"]), directory, symlinks=True)
+    if "repository" in task:
+        export = subprocess.Popen(["git", "-C", download(task), "archive", task["commit"]], stdout=subprocess.PIPE)
+        os.makedirs(directory)
+        subprocess.run(["tar", "x", "-C", directory], stdin=export.stdout, check=True)
+        if export.wait() != 0:
+            raise RuntimeError("could not export " + task["repository"])
+    else:
+        shutil.copytree(os.path.join(BOILER_DIR, task["source"]), directory, symlinks=True)
     if "prepare" in task:
         subprocess.run(["sh", os.path.join(BOILER_DIR, task["prepare"])], cwd=directory, check=True)
     for path in task.get("add_files", []):
