@@ -226,11 +226,16 @@ def read_steps(transcript):
 def audit(transcript):
     """Summarize what an agent used, whether it was compacted, and whether it ran boil."""
     steps, calls, info = read_steps(transcript)
-    outside, boil_runs, boil_seconds = set(), 0, 0
+    outside, boil_runs, boil_seconds, own = set(), 0, 0, None
     for _, _, seconds, _, text in calls:
         outside.update(re.findall(r"/boiler/[\w./-]*", text))
-        if re.search(r"tools/boil (?!--(?:finish|abort|help))", text):
-            boil_runs += 1
+        # Paths next to the agent's own directory, such as another run's.
+        paths = re.findall(r"(/[\w./-]+)/(?:workspace|tools)\b", text)
+        own = own or (paths[0] if paths else None)
+        outside.update(p for p in paths if p != own)
+        runs = len(re.findall(r"boil (?:--minimize|--search|--hard|python3|sh |make )", text))
+        if runs:
+            boil_runs += runs
             boil_seconds += seconds
     return {
         "minutes": round((steps[-1][0] - info["start"]) / 60, 1),
@@ -239,8 +244,8 @@ def audit(transcript):
         "output_tokens": info["output_tokens"],
         "compacted": info["compacted"],
         "tool_calls": len(calls),
-        "commands_running_boil": boil_runs,
-        "seconds_in_those": round(boil_seconds),
+        "boil_runs": boil_runs,
+        "seconds_in_commands_with_boil": round(boil_seconds),
         "forbidden_paths_used": sorted(outside),
     }
 
