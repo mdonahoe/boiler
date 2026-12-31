@@ -64,9 +64,16 @@ def check_tree(before_dir, after_dir):
         if path not in before_files:
             violations.append(f"{path}: file does not exist in the original")
             continue
-        with open(os.path.join(before_dir, path), "rb") as f:
+        before, after = os.path.join(before_dir, path), os.path.join(after_dir, path)
+        if os.path.islink(before) or os.path.islink(after):
+            # A link may stay after its target is deleted, but not be changed.
+            same = os.path.islink(before) and os.path.islink(after) and os.readlink(before) == os.readlink(after)
+            if not same:
+                violations.append(f"{path}: link was changed")
+            continue
+        with open(before, "rb") as f:
             before = f.read()
-        with open(os.path.join(after_dir, path), "rb") as f:
+        with open(after, "rb") as f:
             after = f.read()
         reason = check_file(before, after)
         if reason:

@@ -8,6 +8,7 @@ before/. See subset_rule.py for the exact rule.
 
 import os
 import sys
+import tempfile
 import unittest
 
 BOILER_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -69,6 +70,19 @@ class SubsetRuleTest(unittest.TestCase):
     def test_binary_files_must_match(self):
         self.assertIsNone(check_file(b"\0ab", b"\0ab"))
         self.assertIsNotNone(check_file(b"\0ab", b"\0a"))
+
+    def test_links(self):
+        with tempfile.TemporaryDirectory() as root:
+            before, after = os.path.join(root, "before"), os.path.join(root, "after")
+            os.mkdir(before)
+            os.mkdir(after)
+            os.symlink("target", os.path.join(before, "link"))
+            # The target may be deleted, but the link can't point elsewhere.
+            os.symlink("target", os.path.join(after, "link"))
+            self.assertEqual([], check_tree(before, after))
+            os.remove(os.path.join(after, "link"))
+            os.symlink("other", os.path.join(after, "link"))
+            self.assertEqual(1, len(check_tree(before, after)))
 
 
 if __name__ == "__main__":

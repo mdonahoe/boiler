@@ -52,7 +52,7 @@ def git(directory, *args):
 def count_code_lines(path):
     """Lines that are neither blank nor only a comment."""
     name, ext = os.path.basename(path), os.path.splitext(path)[1]
-    if ext in NOT_CODE and name not in HASH_NAMES:
+    if os.path.islink(path) or (ext in NOT_CODE and name not in HASH_NAMES):
         return 0
     with open(path, "rb") as f:
         data = f.read()
