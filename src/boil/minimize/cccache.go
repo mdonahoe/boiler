@@ -3,6 +3,7 @@ package minimize
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -44,6 +45,20 @@ func installShims(dir string) ([]string, error) {
 			return nil, err
 		}
 	}
+	// Makefiles name missing files in their errors. This one is a plain script
+	// so that make's own job control keeps working.
+	if real, err := exec.LookPath("make"); err == nil {
+		script := fmt.Sprintf(`#!/bin/sh
+if [ -z "$%[1]s" ] || [ -n "$BOIL_IN_MAKE" ]; then exec '%[2]s' "$@"; fi
+BOIL_IN_MAKE=1 '%[2]s' "$@" 2>>"$%[1]s"
+code=$?
+cat "$%[1]s" >&2
+exit $code
+`, errorsEnv, real)
+		if err := os.WriteFile(filepath.Join(bin, "make"), []byte(script), 0755); err != nil {
+			return nil, err
+		}
+	}
 	var env []string
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "PATH=") {
@@ -58,6 +73,14 @@ func ShimMain(args []string) int {
 	compiler, rest := args[0], args[1:]
 	cache := os.Getenv(cacheEnv)
 	plan, ok := parseCompile(rest)
+	if os.Getenv(coverEnv) != "" {
+		return runTool(compiler, append(append([]string{}, rest...), "--coverage", "-O0"))
+	}
+	if trace := os.Getenv(traceEnv); trace != "" && ok {
+		for _, source := range plan.sources {
+			traceCompile(trace, compiler, plan.flags, source)
+		}
+	}
 	if cache == "" || !ok {
 		return runTool(compiler, rest)
 	}
@@ -151,25 +174,83 @@ func parseCompile(args []string) (compilePlan, bool) {
 	return p, true
 }
 
+// manifest remembers which files a compile read, so that the preprocessor can be
+// skipped when none of them changed.
+type manifest struct {
+	Files  map[string]string
+	Object string
+}
+
+func hashFile(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "missing"
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
 func compileCached(cache, compiler string, flags []string, source, output string) int {
+	settings := fmt.Sprintf("%s\x00%s\x00%s\x00", compiler, strings.Join(flags, "\x00"), source)
+	direct := filepath.Join(cache, fmt.Sprintf("%x.json", sha256.Sum256([]byte(settings+hashFile(source)))))
+	if data, err := os.ReadFile(direct); err == nil {
+		var recent []manifest
+		json.Unmarshal(data, &recent)
+		for _, m := range recent {
+			same := true
+			for path, hash := range m.Files {
+				if hashFile(path) != hash {
+					same = false
+					break
+				}
+			}
+			if same && reuse(cache, m.Object, output) {
+				return 0
+			}
+		}
+	}
+
 	compile := append(append([]string{}, flags...), "-c", source, "-o", output)
 	var text bytes.Buffer
-	pre := exec.Command(compiler, append(append([]string{}, flags...), "-E", "-P", source)...)
+	pre := exec.Command(compiler, append(append([]string{}, flags...), "-E", source)...)
 	pre.Stdout = &text
 	if pre.Run() != nil {
 		return runTool(compiler, compile)
 	}
+	// Hash the code without line markers, so that moving code doesn't matter.
 	hash := sha256.New()
 	fmt.Fprintf(hash, "%s\x00%s\x00%s\x00", compiler, strings.Join(flags, "\x00"), filepath.Ext(source))
-	hash.Write(text.Bytes())
-	stored := filepath.Join(cache, fmt.Sprintf("%x", hash.Sum(nil)))
-	if object, err := os.ReadFile(stored + ".o"); err == nil {
-		if messages, err := os.ReadFile(stored + ".err"); err == nil {
-			os.Stderr.Write(messages)
-			if os.WriteFile(output, object, 0644) == nil {
-				return 0
-			}
+	read := map[string]string{}
+	for _, line := range bytes.Split(text.Bytes(), []byte("\n")) {
+		if len(line) == 0 {
+			continue
 		}
+		if m := markerRe.FindSubmatch(line); m != nil {
+			name := string(m[2])
+			if _, done := read[name]; !done && !strings.HasPrefix(name, "<") && !strings.HasPrefix(name, "/usr/") {
+				read[name] = hashFile(name)
+			}
+			continue
+		}
+		hash.Write(line)
+		hash.Write([]byte("\n"))
+	}
+	object := fmt.Sprintf("%x", hash.Sum(nil))
+	remember := func() {
+		var recent []manifest
+		if data, err := os.ReadFile(direct); err == nil {
+			json.Unmarshal(data, &recent)
+		}
+		recent = append([]manifest{{Files: read, Object: object}}, recent...)
+		if len(recent) > 8 {
+			recent = recent[:8]
+		}
+		if data, err := json.Marshal(recent); err == nil {
+			store(direct, data)
+		}
+	}
+	if reuse(cache, object, output) {
+		remember()
+		return 0
 	}
 	var messages bytes.Buffer
 	cmd := exec.Command(compiler, compile...)
@@ -180,11 +261,26 @@ func compileCached(cache, compiler string, flags []string, source, output string
 		recordError(messages.Bytes())
 		return exitCode(err)
 	}
-	if object, err := os.ReadFile(output); err == nil {
-		store(stored+".err", messages.Bytes())
-		store(stored+".o", object)
+	if data, err := os.ReadFile(output); err == nil {
+		store(filepath.Join(cache, object+".err"), messages.Bytes())
+		store(filepath.Join(cache, object+".o"), data)
+		remember()
 	}
 	return 0
+}
+
+// reuse copies a stored object file into place and repeats its warnings.
+func reuse(cache, object, output string) bool {
+	data, err := os.ReadFile(filepath.Join(cache, object+".o"))
+	if err != nil {
+		return false
+	}
+	messages, err := os.ReadFile(filepath.Join(cache, object+".err"))
+	if err != nil || os.WriteFile(output, data, 0644) != nil {
+		return false
+	}
+	os.Stderr.Write(messages)
+	return true
 }
 
 // store writes a file in one step, so other trials never see half of it.

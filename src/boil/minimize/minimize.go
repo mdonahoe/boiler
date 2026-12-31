@@ -75,9 +75,12 @@ type span struct {
 
 // candidate is a set of deletions to try together.
 type candidate struct {
-	spans  []span
-	weight int
+	spans    []span
+	weight   int
+	priority int // how much code this may free up, if more than its own weight
 }
+
+func (c candidate) rank() int { return max(c.weight, c.priority) }
 
 type minimizer struct {
 	opts     Options
@@ -130,11 +133,10 @@ func Run(opts Options) error {
 	if err := m.load(); err != nil {
 		return err
 	}
-	cache, err := os.MkdirTemp("", "boil_cc_")
+	cache, err := m.cacheDir()
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(cache)
 	if m.env, err = installShims(cache); err != nil {
 		return err
 	}
@@ -229,6 +231,29 @@ func tail(s string, n int) string {
 	return s
 }
 
+// cacheDir keeps compiled objects between runs, inside .git so that nothing else
+// sees them.
+func (m *minimizer) cacheDir() (string, error) {
+	cmd := exec.Command("git", "rev-parse", "--absolute-git-dir")
+	cmd.Dir = m.root
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(strings.TrimSpace(string(out)), "boil-cache")
+	var size int64
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil {
+			size += info.Size()
+		}
+	}
+	if size > 2<<30 {
+		os.RemoveAll(dir)
+	}
+	return dir, os.MkdirAll(dir, 0755)
+}
+
 var includeRe = regexp.MustCompile(`^\s*(?:#\s*include|import|from|require|use)\b`)
 
 func (m *minimizer) load() error {
@@ -261,6 +286,12 @@ func (m *minimizer) load() error {
 			}
 			if bytes.IndexByte(data, 0) < 0 {
 				f.lines = strings.SplitAfter(string(data), "\n")
+				var starts []int
+				if isMakefile(path) {
+					f.units = segment(path, f.lines)
+					f.lines, starts = splitWords(string(data))
+					remapUnits(f.units, starts)
+				}
 				f.infos = scanBraces(f.lines, isC(path))
 				f.weight = make([]int, len(f.lines))
 				for i, line := range f.lines {
@@ -274,7 +305,18 @@ func (m *minimizer) load() error {
 						f.weight[i] = 1
 					}
 				}
-				if !f.keep {
+				if starts != nil {
+					// Count each line once, at its first word.
+					f.weight = make([]int, len(f.lines))
+					for i, start := range starts[:len(starts)-1] {
+						if start < starts[i+1] {
+							word := strings.TrimSpace(f.lines[start])
+							if word != "" && !strings.HasPrefix(word, "#") {
+								f.weight[start] = 1
+							}
+						}
+					}
+				} else if !f.keep {
 					f.units = segment(path, f.lines)
 				}
 			}
@@ -372,10 +414,11 @@ func (m *minimizer) apply(s *state, c candidate) (*state, int) {
 // worker is a scratch copy of the repository. Build output is left in place
 // between trials so that builds are incremental.
 type worker struct {
-	m     *minimizer
-	dir   string
-	state *state
-	exact bool // compile with the project's own flags
+	m        *minimizer
+	dir      string
+	state    *state
+	exact    bool // compile with the project's own flags
+	extraEnv []string
 }
 
 func (m *minimizer) newWorker(s *state) (*worker, error) {
@@ -499,7 +542,11 @@ func firstDifference(want, got string) string {
 // runOutput runs the command. It returns stdout if the command passed, and
 // everything it printed if not.
 func (w *worker) runOutput() (bool, string) {
-	ctx, cancel := context.WithTimeout(context.Background(), w.m.timeout)
+	timeout := w.m.timeout
+	if !w.exact {
+		timeout = max(time.Second, min(timeout, time.Until(w.m.deadline)))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.Command(w.m.opts.Command[0], w.m.opts.Command[1:]...)
 	cmd.Dir = w.dir
@@ -514,6 +561,7 @@ func (w *worker) runOutput() (bool, string) {
 	compileErrors := log.Name() + ".cc"
 	defer os.Remove(compileErrors)
 	cmd.Env = append(append([]string{}, w.m.env...), errorsEnv+"="+compileErrors)
+	cmd.Env = append(cmd.Env, w.extraEnv...)
 	if w.exact {
 		cmd.Env = append(cmd.Env, exactEnv+"=1")
 	}
@@ -614,6 +662,7 @@ func (m *minimizer) wholeFile(path string) candidate {
 			}
 		}
 	}
+	c.spans = append(c.spans, m.mentions(path)...)
 	return c
 }
 
@@ -878,6 +927,7 @@ func (m *minimizer) writeBack() error {
 // drain works through candidates, largest first, splitting the ones that fail.
 func (m *minimizer) drain(workers []*worker, queue []candidate) {
 	lastReport, lastConfirm := time.Now(), time.Now()
+	confirmEvery := max(time.Minute, 2*m.timeout)
 	weigh := func(cs []candidate) []candidate {
 		var out []candidate
 		for _, c := range cs {
@@ -910,7 +960,7 @@ func (m *minimizer) drain(workers []*worker, queue []candidate) {
 					}
 					best := 0
 					for i := range queue {
-						if queue[i].weight > queue[best].weight {
+						if queue[i].rank() > queue[best].rank() {
 							best = i
 						}
 					}
@@ -933,7 +983,7 @@ func (m *minimizer) drain(workers []*worker, queue []candidate) {
 			}(w)
 		}
 		wg.Wait()
-		if time.Since(lastConfirm) > time.Minute {
+		if time.Since(lastConfirm) > confirmEvery {
 			m.confirm()
 			lastConfirm = time.Now()
 		}
@@ -962,12 +1012,11 @@ func (m *minimizer) minimize(unread []span) error {
 		workers = append(workers, w)
 	}
 
-	if len(unread) > 0 {
-		m.drain(workers, []candidate{{spans: unread}})
-	}
+	m.dropUnread(workers, unread)
 	for pass := 1; !m.expired() && m.runErr == nil; pass++ {
 		before := m.accepted - m.reverted
 
+		m.dropUncompiled(workers)
 		m.dropDead(workers)
 		if unused := m.unusedFiles(); len(unused) > 0 {
 			m.drain(workers, []candidate{{spans: unused}})
@@ -975,6 +1024,15 @@ func (m *minimizer) minimize(unread []span) error {
 		m.dropDead(workers)
 
 		if m.opts.Level != LevelDead {
+			if found := m.switches(); len(found) > 0 {
+				kept := m.accepted
+				m.drain(workers, found)
+				if m.accepted > kept {
+					m.dropUncompiled(workers)
+					m.dropDead(workers)
+				}
+			}
+			m.dropUnexecuted(workers)
 			var queue []candidate
 			byName := map[string][]span{}
 			for _, path := range m.paths {
@@ -1015,6 +1073,55 @@ func (m *minimizer) minimize(unread []span) error {
 }
 
 var errorFileRe = regexp.MustCompile(`(?m)^([^\s:]+):\d+:\d+: (?:fatal )?error:`)
+var quotedRe = regexp.MustCompile("(?:'|`|\u2018)[^'`\u2018\u2019\\n]+(?:'|\u2019)")
+
+// tryLearning tries to delete all of spans at once. If something was still
+// needed, the errors usually say what it was, so it brings that back and tries
+// again, which is much quicker than splitting. It returns what it could not
+// decide on, which is empty if the last attempt passed.
+func (m *minimizer) tryLearning(w *worker, spans []span, namesOf func(span) map[string]bool) []span {
+	for len(spans) > 0 && !m.expired() && m.runErr == nil {
+		ok, output := m.try(w, candidate{spans: spans})
+		if ok {
+			return nil
+		}
+		if os.Getenv("BOIL_VERBOSE") != "" {
+			fmt.Printf("Removing %d parts at once failed:\n%s\n", len(spans), tail(output, 1500))
+		}
+		needed := map[string]bool{}
+		for _, quoted := range quotedRe.FindAllString(output, -1) {
+			needed[strings.Trim(quoted, "'`\u2018\u2019")] = true
+			for _, name := range wordRe.FindAllString(quoted, -1) {
+				needed[name] = true
+			}
+		}
+		badFiles := map[string]bool{}
+		for _, match := range errorFileRe.FindAllStringSubmatch(output, -1) {
+			badFiles[filepath.Clean(match[1])] = true
+		}
+		var byName, byFile []span
+		for _, sp := range spans {
+			named := false
+			for name := range namesOf(sp) {
+				named = named || needed[name]
+			}
+			if !named {
+				byName = append(byName, sp)
+			}
+			if !badFiles[sp.path] {
+				byFile = append(byFile, sp)
+			}
+		}
+		if len(byName) < len(spans) {
+			spans = byName
+		} else if len(byFile) < len(spans) {
+			spans = byFile
+		} else {
+			return spans
+		}
+	}
+	return spans
+}
 
 // definedIn returns the names defined by the unit at sp.
 func (m *minimizer) definedIn(sp span) map[string]bool {
@@ -1029,7 +1136,58 @@ func (m *minimizer) definedIn(sp span) map[string]bool {
 	return names
 }
 
-var quotedRe = regexp.MustCompile("(?:'|`|\u2018)[^'`\u2018\u2019\\n]+(?:'|\u2019)")
+func noNames(span) map[string]bool { return nil }
+
+// dropUnread deletes the files that the command never opened.
+func (m *minimizer) dropUnread(workers []*worker, unread []span) {
+	if len(unread) == 0 {
+		return
+	}
+	// A makefile can need a file to exist without opening it. Try dropping the
+	// makefile's mentions of these files too, then without that.
+	all := append([]span{}, unread...)
+	for _, sp := range unread {
+		all = append(all, m.mentions(sp.path)...)
+	}
+	if ok, _ := m.try(workers[0], candidate{spans: all}); ok {
+		return
+	}
+	left := m.tryLearning(workers[0], unread, func(sp span) map[string]bool {
+		return map[string]bool{sp.path: true, "./" + sp.path: true, filepath.Base(sp.path): true}
+	})
+	if len(left) > 0 {
+		m.drain(workers, []candidate{{spans: left}})
+	}
+}
+
+// dropUncompiled deletes the branches of #if that this build doesn't use.
+func (m *minimizer) dropUncompiled(workers []*worker) {
+	if m.expired() || m.runErr != nil {
+		return
+	}
+	branches, wrappers := m.uncompiled()
+	for _, spans := range [][]span{branches, wrappers} {
+		if left := m.tryLearning(workers[0], spans, noNames); len(left) > 0 {
+			m.drain(workers, []candidate{{spans: left}})
+		}
+	}
+}
+
+// dropUnexecuted deletes code that the command compiles but never runs.
+func (m *minimizer) dropUnexecuted(workers []*worker) {
+	if m.expired() || m.runErr != nil {
+		return
+	}
+	blocks, functions := m.unexecuted()
+	if m.opts.Level != LevelFunctions && len(blocks) > 0 {
+		if left := m.tryLearning(workers[0], blocks, noNames); len(left) > 0 {
+			m.drain(workers, []candidate{{spans: left}})
+		}
+		m.dropDead(workers)
+	}
+	m.tryLearning(workers[0], functions, m.definedIn)
+	m.dropDead(workers)
+}
 
 // dropDead repeatedly removes everything that has become unreachable.
 func (m *minimizer) dropDead(workers []*worker) {
@@ -1040,26 +1198,20 @@ func (m *minimizer) dropDead(workers []*worker) {
 		if len(spans) == 0 {
 			return
 		}
-		// If something was still needed, the errors usually say what it was.
-		// Bring that back and try again, which is much quicker than splitting.
-		all := candidate{spans: spans}
-		ok, output := m.try(workers[0], all)
+		ok, output := m.try(workers[0], candidate{spans: spans})
 		if !ok {
 			if os.Getenv("BOIL_VERBOSE") != "" {
 				fmt.Printf("Removing %d unused definitions failed:\n%s\n", len(spans), tail(output, 1500))
 			}
-			learned := false
+			// Unlike tryLearning, also bring back whatever the needed code uses.
 			for _, quoted := range quotedRe.FindAllString(output, -1) {
 				for _, name := range wordRe.FindAllString(quoted, -1) {
-					if !needed[name] {
-						needed[name], learned = true, true
-					}
+					needed[name] = true
 				}
 			}
-			if learned && len(m.deadUnits(needed)) < len(spans) {
+			if len(m.deadUnits(needed)) < len(spans) {
 				continue
 			}
-			// No name to go on: bring back what was removed from the files with errors.
 			for _, match := range errorFileRe.FindAllStringSubmatch(output, -1) {
 				for _, sp := range spans {
 					if sp.path == filepath.Clean(match[1]) {
@@ -1072,7 +1224,7 @@ func (m *minimizer) dropDead(workers []*worker) {
 			if len(m.deadUnits(needed)) < len(spans) {
 				continue
 			}
-			m.drain(workers, []candidate{all})
+			m.drain(workers, []candidate{{spans: spans}})
 		}
 		if m.accepted-m.reverted == before {
 			return
