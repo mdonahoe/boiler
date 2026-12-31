@@ -2,25 +2,18 @@
 """
 Test that enforces after/ folder is a strict subset of before/ folder.
 
-For each subrepo in example_repos/:
-- The after/ folder must not have any files that don't exist in before/
-- Each file in after/ must have the same or fewer chars as in before/
-- Chars in after/ must appear in the same order as in before/ (deletions only)
+For each subrepo in example_repos/, after/ may only contain deletions from
+before/. See subset_rule.py for the exact rule.
 """
 
 import os
+import sys
 import unittest
 
+BOILER_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, BOILER_DIR)
 
-def is_subsequence(before, after):
-    i = 0
-    for ch in after:
-        while i < len(before) and before[i] != ch:
-            i += 1
-        if i == len(before):
-            return False
-        i += 1
-    return True
+from tests.subset_rule import check_file, check_tree
 
 
 class AfterIsSubsetTest(unittest.TestCase):
@@ -28,104 +21,54 @@ class AfterIsSubsetTest(unittest.TestCase):
 
     def test_after_is_subset_of_before(self):
         """Verify after/ folder only contains deletions from before/"""
-        boiler_dir = os.path.dirname(os.path.dirname(__file__))
-        example_repos_dir = os.path.join(boiler_dir, "example_repos")
-
-        # Iterate over each subrepo
-        for subrepo_name in os.listdir(example_repos_dir):
-            subrepo_path = os.path.join(example_repos_dir, subrepo_name)
-            if not os.path.isdir(subrepo_path):
+        example_repos_dir = os.path.join(BOILER_DIR, "example_repos")
+        checked = 0
+        for name in sorted(os.listdir(example_repos_dir)):
+            before_dir = os.path.join(example_repos_dir, name, "before")
+            after_dir = os.path.join(example_repos_dir, name, "after")
+            if not os.path.isdir(before_dir) or not os.path.isdir(after_dir):
                 continue
+            with self.subTest(repo=name):
+                violations = check_tree(before_dir, after_dir)
+                self.assertEqual([], violations, "\n" + "\n".join(violations))
+            checked += 1
+        self.assertGreater(checked, 0, "no example repos were checked")
 
-            before_dir = os.path.join(subrepo_path, "before")
-            after_dir = os.path.join(subrepo_path, "after")
 
-            if not os.path.exists(before_dir) or not os.path.exists(after_dir):
-                continue
+class SubsetRuleTest(unittest.TestCase):
+    """Test the rule itself"""
 
-            # Check no new files in after/
-            self._check_no_new_files(subrepo_name, before_dir, after_dir)
+    def assert_allowed(self, before, after):
+        self.assertIsNone(check_file(before.encode(), after.encode()))
 
-            # Check each file in after/ is a line-wise subset of before/
-            self._check_files_are_line_subsets(subrepo_name, before_dir, after_dir)
+    def assert_rejected(self, before, after):
+        self.assertIsNotNone(check_file(before.encode(), after.encode()))
 
-    def _check_no_new_files(self, subrepo_name, before_dir, after_dir):
-        """Ensure after/ doesn't have files that aren't in before/"""
-        after_files = self._get_all_files(after_dir)
-        before_files_set = set(os.path.relpath(f, before_dir) for f in self._get_all_files(before_dir))
+    def test_delete_whole_lines(self):
+        self.assert_allowed("a = 1\nb = 2\nc = 3\n", "a = 1\nc = 3\n")
 
-        for after_file in after_files:
-            relative_path = os.path.relpath(after_file, after_dir)
-            if relative_path not in before_files_set:
-                # Collect all extra files first
-                after_files_rel = set(os.path.relpath(f, after_dir) for f in after_files)
-                extra_files = sorted(after_files_rel - before_files_set)
+    def test_trim_within_a_line(self):
+        self.assert_allowed("import critical, fluff1, fluff2\n", "import critical\n")
+        self.assert_allowed("if (a || unwanted()) {\n", "if (a) {\n")
 
-                msg = f"\n{'='*70}\n"
-                msg += f"[{subrepo_name}] EXTRA FILES IN after/ THAT DON'T EXIST IN before/\n"
-                msg += f"{'='*70}\n"
-                msg += f"Found {len(extra_files)} extra file(s):\n"
-                for f in extra_files:
-                    msg += f"  - {f}\n"
-                msg += f"\nSummary: before/ has {len(before_files_set)} files, after/ has {len(after_files_rel)} files\n"
-                msg += f"{'='*70}\n"
-                self.fail(msg)
+    def test_dedent(self):
+        self.assert_allowed("if unwanted:\n    keep()\n", "keep()\n")
 
-    def _check_files_are_line_subsets(self, subrepo_name, before_dir, after_dir):
-        """Ensure each file in after/ is a line-wise subset of before/"""
-        after_files = self._get_all_files(after_dir)
+    def test_no_combining_characters_across_lines(self):
+        self.assert_rejected("while (x)\n(n--)\n", "while (n--)\n")
 
-        for after_file in after_files:
-            relative_path = os.path.relpath(after_file, after_dir)
-            before_file = os.path.join(before_dir, relative_path)
+    def test_no_joining_lines(self):
+        self.assert_rejected("a = 1;\nb = 2;\n", "a = 1; b = 2;\n")
 
-            if not os.path.exists(before_file):
-                continue
+    def test_no_reordering(self):
+        self.assert_rejected("first()\nsecond()\n", "second()\nfirst()\n")
 
-            with open(after_file, 'r', errors='ignore') as f:
-                after_lines = f.readlines()
+    def test_no_reusing_a_line(self):
+        self.assert_rejected("once()\n", "once()\nonce()\n")
 
-            with open(before_file, 'r', errors='ignore') as f:
-                before_lines = f.readlines()
-
-            # Check that after has same or fewer lines
-            if len(after_lines) > len(before_lines):
-                msg = f"\n{'='*70}\n"
-                msg += f"[{subrepo_name}] FILE HAS MORE LINES IN after/ THAN before/\n"
-                msg += f"{'='*70}\n"
-                msg += f"File: {relative_path}\n"
-                msg += f"  before/ has {len(before_lines)} lines\n"
-                msg += f"  after/  has {len(after_lines)} lines\n\n"
-                msg += f"before/{relative_path}:\n"
-                for i, line in enumerate(before_lines, 1):
-                    msg += f"  {i:3d}: {line.rstrip()}\n"
-                msg += f"\nafter/{relative_path}:\n"
-                for i, line in enumerate(after_lines, 1):
-                    msg += f"  {i:3d}: {line.rstrip()}\n"
-                msg += f"{'='*70}\n"
-                self.fail(msg)
-
-            # Check that lines in after appear in the same order in before
-            self._check_lines_in_order(subrepo_name, relative_path, before_lines, after_lines)
-
-    def _check_lines_in_order(self, subrepo_name, file_path, before_lines, after_lines):
-        """Verify after_lines appear in order within before_lines"""
-        if not is_subsequence('\n'.join(before_lines), '\n'.join(after_lines)):
-            self.fail(f"{subrepo_name} AFTER has extra content in {file_path}")
-            # TODO(matt): show the offending line
-
-    def _get_all_files(self, directory):
-        """Recursively get all files in directory (excluding hidden files)"""
-        files = []
-        for root, dirs, filenames in os.walk(directory):
-            # Skip hidden directories
-            dirs[:] = [d for d in dirs if not d.startswith('.')]
-
-            for filename in filenames:
-                if not filename.startswith('.'):
-                    files.append(os.path.join(root, filename))
-
-        return files
+    def test_binary_files_must_match(self):
+        self.assertIsNone(check_file(b"\0ab", b"\0ab"))
+        self.assertIsNotNone(check_file(b"\0ab", b"\0a"))
 
 
 if __name__ == "__main__":
