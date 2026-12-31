@@ -1,19 +1,35 @@
 ## Tools
 Use whatever is installed on the machine. You may write your own scripts. You
-also have `boil`, at {tools}/boil. It restores deleted code from git, driven by
-the errors from a test command:
+also have `boil`, at {tools}/boil. It deletes code for you: it tries deletions in
+parallel in scratch copies of the workspace and keeps the ones that don't change
+what a check command prints. It caches compiler output, checks results with clean
+builds, and prints very little. **Start with it, on the untouched project**: it
+drops unrelated files and unused code much faster than you can.
 
-1. Delete a lot of tracked files from the working tree (not the protected ones).
-2. Run `{tools}/boil {test_command} > {tools}/boil.log 2>&1`
-   It runs the command, reads the error, restores what is missing, and repeats
-   until the command passes. Look at only the end of the log.
-3. Clean up with `{tools}/boil --finish`, which keeps your files as they are.
-   (`{tools}/boil --abort` goes back to how things were before step 2.)
+1. Write a check script, {tools}/check.sh, that builds the program, runs it on
+   many varied inputs, and prints each result and exit status. boil rejects any
+   deletion that changes this output, so **anything it doesn't exercise may be
+   deleted**. Cover every listed feature, with odd cases and errors, and nothing
+   from the "not needed" list. It must:
+   - use paths relative to the current directory, and only files tracked by git
+     (apart from ones it creates or keeps in {tools})
+   - exit non-zero if the build fails, and print the same thing every time
+   - be quick, since it runs hundreds of times. Put a `timeout` on each run.
+2. Run it (at most 9 minutes at a time; ask for a long enough command timeout):
+   ```
+   cd {workspace}
+   {tools}/boil --minimize --level dead --time 4m --same-output-as $(git rev-list --max-parents=0 HEAD) \
+     --keep {keep} sh {tools}/check.sh
+   ```
+   It edits the workspace in place. Run the tests, then commit.
+3. Run it again with a higher `--level`, committing after each:
+   - `dead`: unused files, functions, types and macros. Safe and quick.
+   - `functions`: also tries every other function, file and `#if` block.
+   - `blocks`: also tries multi-line blocks inside functions.
+   - `lines`: also tries single statements. Only as safe as your check script.
+4. In between, cut what needs judgment by hand: remove the *use* of an unwanted
+   feature (a call, a table entry, a branch), then rerun boil to clear out
+   everything that becomes unused.
 
-Things to know:
-- It restores from HEAD. Pass `--ref <commit>` to use an older commit.
-- It can bring back whole files or single functions, but it won't trim lines.
-- It only restores what the command needs, so check the listed features too.
-- `boil --search <command>` also tries removing C functions one at a time, with a
-  full test run for each. It is slow.
-- If it stops with "no change", restore the missing piece yourself and rerun it.
+If it stops at the time limit, run it again to continue. If it rejects your check
+script, it prints why. `BOIL_VERBOSE=1` shows more.

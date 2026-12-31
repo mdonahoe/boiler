@@ -1,0 +1,242 @@
+{
+ "echo": {
+  "script": "echo hello world; echo -n a; echo b",
+  "expected": [
+   0,
+   "hello world\nab\n",
+   false
+  ]
+ },
+ "printf": {
+  "script": "printf '%s-%d-%05.2f\\n' x 42 3.14159",
+  "expected": [
+   0,
+   "x-42-03.14\n",
+   false
+  ]
+ },
+ "variables": {
+  "script": "a=1; b=\"two words\"; echo \"$a $b\"; echo ${b}; unset a; echo \"[$a]\"",
+  "expected": [
+   0,
+   "1 two words\ntwo words\n[]\n",
+   false
+  ]
+ },
+ "quoting": {
+  "script": "x=5; echo '$x' \"$x\" \\$x \"a\\\"b\" $'t\\tt'",
+  "expected": [
+   0,
+   "$x 5 $x a\"b t\tt\n",
+   false
+  ]
+ },
+ "defaults": {
+  "script": "echo ${u:-def}; echo ${u:=set}; echo $u; echo ${u:+alt}; echo ${#u}",
+  "expected": [
+   0,
+   "def\nset\nset\nalt\n3\n",
+   false
+  ]
+ },
+ "trimming": {
+  "script": "f=/usr/lib/x.tar.gz; echo ${f##*/} ${f%.gz} ${f%%.*} ${f#*/}",
+  "expected": [
+   0,
+   "x.tar.gz /usr/lib/x.tar /usr/lib/x usr/lib/x.tar.gz\n",
+   false
+  ]
+ },
+ "arithmetic": {
+  "script": "x=7; echo $((x*3+1)) $((x%4)) $((x>5 && x<9)) $((2**10)); ((x++)); echo $x",
+  "expected": [
+   0,
+   "22 3 1 1024\n8\n",
+   false
+  ]
+ },
+ "if": {
+  "script": "if [ 3 -gt 2 ]; then echo yes; elif true; then echo no; else echo never; fi",
+  "expected": [
+   0,
+   "yes\n",
+   false
+  ]
+ },
+ "test": {
+  "script": "[ -d / ] && echo dir; [ -z \"\" ] && echo empty; test a != b && echo differ; [ 1 -eq 2 ] || echo ne",
+  "expected": [
+   0,
+   "dir\nempty\ndiffer\nne\n",
+   false
+  ]
+ },
+ "for": {
+  "script": "for i in a b c; do echo $i; done; for ((i=0;i<3;i++)); do echo $i; done",
+  "expected": [
+   0,
+   "a\nb\nc\n0\n1\n2\n",
+   false
+  ]
+ },
+ "while": {
+  "script": "i=0; while [ $i -lt 5 ]; do i=$((i+1)); [ $i = 2 ] && continue; [ $i = 4 ] && break; echo $i; done",
+  "expected": [
+   0,
+   "1\n3\n",
+   false
+  ]
+ },
+ "until": {
+  "script": "i=3; until [ $i -eq 0 ]; do echo $i; i=$((i-1)); done",
+  "expected": [
+   0,
+   "3\n2\n1\n",
+   false
+  ]
+ },
+ "case": {
+  "script": "for x in apple bob 42; do case $x in a*) echo A;; [0-9]*) echo num;; *) echo other;; esac; done",
+  "expected": [
+   0,
+   "A\nother\nnum\n",
+   false
+  ]
+ },
+ "functions": {
+  "script": "f() { local a=$1; echo \"f:$a:$#\"; return 3; }; f x y; echo $?",
+  "expected": [
+   0,
+   "f:x:2\n3\n",
+   false
+  ]
+ },
+ "recursion": {
+  "script": "fact() { if [ $1 -le 1 ]; then echo 1; else echo $(( $1 * $(fact $(($1-1))) )); fi; }; fact 6",
+  "expected": [
+   0,
+   "720\n",
+   false
+  ]
+ },
+ "positional": {
+  "script": "set -- a \"b c\" d; echo $# \"$2\"; shift; echo \"$@\"; echo \"$*\"",
+  "expected": [
+   0,
+   "3 b c\nb c d\nb c d\n",
+   false
+  ]
+ },
+ "pipes": {
+  "script": "printf 'b\\na\\nc\\n' | sort | head -2; echo x | cat | tr x y",
+  "expected": [
+   0,
+   "a\nb\ny\n",
+   false
+  ]
+ },
+ "redirect": {
+  "script": "echo one > f; echo two >> f; cat < f; cat nofile 2>/dev/null; echo $?",
+  "expected": [
+   0,
+   "one\ntwo\n1\n",
+   false
+  ]
+ },
+ "heredoc": {
+  "script": "v=5; cat <<EOF\nv is $v\nEOF\ncat <<'EOF'\nraw $v\nEOF",
+  "expected": [
+   0,
+   "v is 5\nraw $v\n",
+   false
+  ]
+ },
+ "substitution": {
+  "script": "echo \"$(echo a; echo b)\"; x=`echo tick`; echo $x",
+  "expected": [
+   0,
+   "a\nb\ntick\n",
+   false
+  ]
+ },
+ "read": {
+  "script": "printf \"a b c\\nd\\n\" | while read x rest; do echo \"$x|$rest\"; done",
+  "expected": [
+   0,
+   "a|b c\nd|\n",
+   false
+  ]
+ },
+ "subshell": {
+  "script": "x=1; (x=2; echo $x); echo $x; { echo grouped; }",
+  "expected": [
+   0,
+   "2\n1\ngrouped\n",
+   false
+  ]
+ },
+ "status": {
+  "script": "true; echo $?; false; echo $?; false || echo or; true && echo and; ! false; echo $?",
+  "expected": [
+   0,
+   "0\n1\nor\nand\n0\n",
+   false
+  ]
+ },
+ "globs": {
+  "script": "touch a1 a2 b1; echo a*; echo ?1; echo [ab]1; echo none*",
+  "expected": [
+   0,
+   "a1 a2\na1 b1\na1 b1\nnone*\n",
+   false
+  ]
+ },
+ "split": {
+  "script": "v=\"x  y z\"; for w in $v; do echo $w; done; IFS=:; p=\"q:r\"; for w in $p; do echo $w; done",
+  "expected": [
+   0,
+   "x\ny\nz\nq\nr\n",
+   false
+  ]
+ },
+ "exit": {
+  "script": "echo before; exit 7; echo after",
+  "expected": [
+   7,
+   "before\n",
+   false
+  ]
+ },
+ "syntax error": {
+  "script": "if then fi",
+  "expected": [
+   2,
+   "",
+   true
+  ]
+ },
+ "not found": {
+  "script": "nosuchcommand_xyz; echo $?",
+  "expected": [
+   0,
+   "127\n",
+   true
+  ]
+ },
+ "eval": {
+  "script": "c=\"echo evaluated\"; eval \"$c\"; echo a; . ./lib.sh; echo $fromlib",
+  "expected": [
+   0,
+   "evaluated\na\nyes\n",
+   false
+  ]
+ },
+ "background": {
+  "script": "sleep 0.1 & wait; echo waited",
+  "expected": [
+   0,
+   "waited\n",
+   false
+  ]
+ }
+}

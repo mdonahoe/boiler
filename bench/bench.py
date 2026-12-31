@@ -5,11 +5,13 @@ Benchmark for boiling a large project down to a few features.
     bench.py setup TASK ARM DIR     create DIR/workspace and print the agent prompt
     bench.py score TASK DIR         score the last commit in DIR/workspace
     bench.py audit TRANSCRIPT       report context use from an agent transcript
+    bench.py calls TRANSCRIPT       list what the agent actually ran, in order
 
 ARM is "raw" (no boil) or "boil". See README.md.
 """
 
 import argparse
+import datetime
 import fnmatch
 import json
 import os
@@ -79,12 +81,21 @@ def measure(directory, task):
     return result
 
 
+def make_original(task, directory):
+    """Create the project as the agent first sees it."""
+    shutil.copytree(os.path.join(BOILER_DIR, task["source"]), directory, symlinks=True)
+    if "prepare" in task:
+        subprocess.run(["sh", os.path.join(BOILER_DIR, task["prepare"])], cwd=directory, check=True)
+    for path in task.get("add_files", []):
+        shutil.copy(os.path.join(BOILER_DIR, path), directory)
+
+
 def setup(task_name, arm, directory, context_budget, minutes):
     task = load_task(task_name)
     directory = os.path.abspath(directory)
     workspace, tools = os.path.join(directory, "workspace"), os.path.join(directory, "tools")
     os.makedirs(tools)
-    shutil.copytree(os.path.join(BOILER_DIR, task["source"]), workspace)
+    make_original(task, workspace)
     git(workspace, "init", "-q")
     git(workspace, "config", "user.name", "bench")
     git(workspace, "config", "user.email", "bench@example.invalid")
@@ -107,6 +118,7 @@ def setup(task_name, arm, directory, context_budget, minutes):
         "features": bullets(task["features"]),
         "not_needed": bullets(task["not_needed"]),
         "protected": ", ".join(f"`{p}`" for p in task["protected"]),
+        "keep": ",".join(task["protected"] + sorted({p.split("/")[0] for p in task["vendored"]})),
         "vendored": ", ".join(f"`{p}`" for p in task["vendored"]) or "vendored code",
         "test_command": task["test_command"],
         "context_budget": f"{context_budget:,}",
@@ -118,17 +130,18 @@ def setup(task_name, arm, directory, context_budget, minutes):
     return prompt
 
 
-def score(task_name, directory):
+def score(task_name, directory, before=None):
     task = load_task(task_name)
-    source = os.path.join(BOILER_DIR, task["source"])
     workspace = os.path.join(directory, "workspace")
+    find = ["git", "rev-list", "-1"] + ([f"--before={int(before)}"] if before else []) + ["HEAD"]
+    commit = subprocess.run(find, cwd=workspace, check=True, capture_output=True, text=True).stdout.strip()
 
     with tempfile.TemporaryDirectory(prefix="bench_") as tmp:
         original, submission = os.path.join(tmp, "original"), os.path.join(tmp, "submission")
-        shutil.copytree(source, original)
+        make_original(task, original)
         os.makedirs(submission)
         archive = os.path.join(tmp, "submission.tar")
-        git(workspace, "archive", "-o", archive, "HEAD")
+        git(workspace, "archive", "-o", archive, commit)
         subprocess.run(["tar", "xf", archive, "-C", submission], check=True)
 
         violations = check_tree(original, submission)
@@ -148,15 +161,16 @@ def score(task_name, directory):
         for path in task["protected"]:
             os.makedirs(os.path.dirname(os.path.join(submission, path)), exist_ok=True)
             shutil.copy(os.path.join(original, path), os.path.join(submission, path))
-        visible = subprocess.run(task["test_command"], shell=True, cwd=submission,
-                                 capture_output=True, text=True, timeout=600)
+        visible = subprocess.run(["timeout", "-k", "5", "600", "sh", "-c", task["test_command"]],
+                                 cwd=submission, capture_output=True, text=True)
         hidden = subprocess.run(
             [sys.executable, os.path.join(BOILER_DIR, task["hidden_tests"]), original, submission],
-            capture_output=True, text=True, timeout=600)
+            capture_output=True, text=True, timeout=1800)
         if hidden.returncode != 0:
             raise RuntimeError("hidden tests crashed:\n" + hidden.stderr)
 
     return {
+        "commit": commit,
         "valid": not violations and visible.returncode == 0,
         "violations": violations,
         "visible_tests_pass": visible.returncode == 0,
@@ -166,41 +180,84 @@ def score(task_name, directory):
     }
 
 
-def audit(transcript):
-    """Summarize an agent's transcript (JSONL): context use and whether it was compacted."""
-    peak = output = calls = 0
-    compacted = False
-    outside, times, usage_by_message = set(), [], {}
+def read_steps(transcript):
+    """
+    Return (steps, calls, info) from an agent's transcript (JSONL).
+
+    steps: (time, context tokens) for each model reply. The agent's first reply
+    is the zero point for both, so built-in overhead isn't charged to the agent.
+    calls: (time, context tokens, seconds taken, tool, text) for each tool call.
+    """
+    steps, calls, pending = [], [], {}
+    usage_by_message, compacted = {}, False
+    start = overhead = None
+    context = 0
     with open(transcript) as f:
         for line in f:
             event = json.loads(line)
-            if event.get("timestamp"):
-                times.append(event["timestamp"])
             if event.get("isCompactSummary") or event.get("subtype") == "compact_boundary":
                 compacted = True
-            if event.get("type") != "assistant":
+            message = event.get("message") or {}
+            if not event.get("timestamp"):
                 continue
-            message = event["message"]
-            usage_by_message[message.get("id")] = message.get("usage") or {}
-            for block in message.get("content") or []:
-                if isinstance(block, dict) and block.get("type") == "tool_use":
-                    calls += 1
-                    text = json.dumps(block["input"])
-                    outside.update(re.findall(r"/boiler/[\w./-]*", text))
-    # One message can span several transcript lines; count its usage once.
-    for usage in usage_by_message.values():
-        peak = max(peak, sum(usage.get(k) or 0 for k in (
-            "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")))
-        output += usage.get("output_tokens") or 0
+            now = datetime.datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00")).timestamp()
+            usage = message.get("usage") or {}
+            if event.get("type") == "assistant" and usage:
+                used = sum(usage.get(k) or 0 for k in (
+                    "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+                if start is None:
+                    start, overhead = now, used
+                context = used - overhead
+                usage_by_message[message.get("id")] = usage
+                steps.append((now, context + (usage.get("output_tokens") or 0)))
+            content = message.get("content")
+            for block in content if isinstance(content, list) else []:
+                if block.get("type") == "tool_use":
+                    pending[block["id"]] = (now, context, block)
+                elif block.get("type") == "tool_result" and block.get("tool_use_id") in pending:
+                    begun, used, call = pending.pop(block["tool_use_id"])
+                    text = call["input"].get("command") or json.dumps(call["input"])
+                    calls.append((begun, used, now - begun, call["name"], text))
+    info = {"start": start, "overhead": overhead, "compacted": compacted,
+            "output_tokens": sum(u.get("output_tokens") or 0 for u in usage_by_message.values())}
+    return steps, calls, info
+
+
+def audit(transcript):
+    """Summarize what an agent used, whether it was compacted, and whether it ran boil."""
+    steps, calls, info = read_steps(transcript)
+    outside, boil_runs, boil_seconds = set(), 0, 0
+    for _, _, seconds, _, text in calls:
+        outside.update(re.findall(r"/boiler/[\w./-]*", text))
+        if re.search(r"tools/boil (?!--(?:finish|abort|help))", text):
+            boil_runs += 1
+            boil_seconds += seconds
     return {
-        "peak_context_tokens": peak,
-        "output_tokens": output,
-        "tool_calls": calls,
-        "compacted": compacted,
-        "started": min(times, default=None),
-        "finished": max(times, default=None),
+        "minutes": round((steps[-1][0] - info["start"]) / 60, 1),
+        "peak_context_tokens": max(used for _, used in steps),
+        "overhead_tokens": info["overhead"],
+        "output_tokens": info["output_tokens"],
+        "compacted": info["compacted"],
+        "tool_calls": len(calls),
+        "commands_running_boil": boil_runs,
+        "seconds_in_those": round(boil_seconds),
         "forbidden_paths_used": sorted(outside),
     }
+
+
+def print_calls(transcript, width):
+    """Print each tool call: minutes in, context used, seconds taken, and the command."""
+    _, calls, info = read_steps(transcript)
+    for begun, used, seconds, tool, text in calls:
+        print(f"[{(begun - info['start']) / 60:5.1f}m {used // 1000:4}k {seconds:4.0f}s] "
+              f"{tool}: {' '.join(text.split())[:width]}")
+
+
+def limit_time(transcript, minutes, context_budget):
+    """When the agent ran out of time or context, whichever came first."""
+    steps, _, info = read_steps(transcript)
+    limit = info["start"] + minutes * 60
+    return min([limit] + [when for when, used in steps if used > context_budget])
 
 
 def main():
@@ -215,16 +272,27 @@ def main():
     p = commands.add_parser("score")
     p.add_argument("task")
     p.add_argument("dir")
+    p.add_argument("--transcript", help="score the last commit made within the limits below")
+    p.add_argument("--context-budget", type=int, default=100_000)
+    p.add_argument("--minutes", type=float, default=30)
     p = commands.add_parser("audit")
     p.add_argument("transcript")
+    p = commands.add_parser("calls")
+    p.add_argument("transcript")
+    p.add_argument("--width", type=int, default=300)
     args = parser.parse_args()
 
     if args.command == "setup":
         print(setup(args.task, args.arm, args.dir, args.context_budget, args.minutes))
     elif args.command == "score":
-        print(json.dumps(score(args.task, args.dir), indent=2))
-    else:
+        before = None
+        if args.transcript:
+            before = limit_time(args.transcript, args.minutes, args.context_budget)
+        print(json.dumps(score(args.task, args.dir, before), indent=2))
+    elif args.command == "audit":
         print(json.dumps(audit(args.transcript), indent=2))
+    else:
+        print_calls(args.transcript, args.width)
 
 
 if __name__ == "__main__":

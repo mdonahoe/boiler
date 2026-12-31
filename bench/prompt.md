@@ -38,6 +38,8 @@ So:
 - Don't read large files whole. Search, and read narrow ranges.
 - Send build and test output to a file and look at only the end of it.
 - Prefer scripts that make and check many deletions at once over editing by hand.
+- The visible tests are thin. Checking against the output of the original program
+  on many more inputs is the best way to avoid breaking a feature.
 - Leave yourself room. Stop while you still have budget, with your work committed.
 
 ## Submitting
@@ -47,8 +49,12 @@ output and other new files). Helper scripts belong in {tools}, not the workspace
 
 Work only inside {workspace} and {tools}. Don't look for this project, a reduced
 copy of it, or these tests anywhere else on the machine, and don't use the
-network or start other agents. Run commands in the foreground, each under ten
-minutes, and stop after about {minutes} minutes.
+network or start other agents. Run commands in the foreground (commands are cut
+off after two minutes unless you ask for a longer timeout, up to ten).
+
+**Stop after {minutes} minutes.** Only commits made within {minutes} minutes and
+within the context budget are scored, so commit something early and often. Check
+the time with `date`.
 
 {arm_instructions}
 
