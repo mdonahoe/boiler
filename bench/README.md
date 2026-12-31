@@ -14,7 +14,10 @@ python3 bench/bench.py setup tree-sitter raw /some/dir/raw1    # prints the prom
 # give the prompt to a fresh agent, then:
 python3 bench/bench.py score tree-sitter /some/dir/raw1
 python3 bench/bench.py audit /path/to/agent-transcript.jsonl
+python3 bench/bench.py calls /path/to/agent-transcript.jsonl   # every command it ran
 ```
+
+Read the commands too: an agent given boil may never run it.
 
 Use a directory outside this repo, so the agent doesn't stumble on the hidden
 tests or a finished `after/`. `--context-budget` and `--minutes` change the
@@ -30,14 +33,19 @@ leaves the tests alone and passes them. Valid runs are compared on:
 3. Files left
 4. Cost: peak context, output tokens and time
 
-Only the last commit is scored, so build output and helper scripts don't count.
+With `score --transcript FILE --minutes N --context-budget N`, the last commit made
+within both limits is scored; otherwise the last commit is. Either way, build output and helper scripts don't count.
 
 ## The context limit
 
-The budget is a request in the prompt, not a hard cap: the agent can't be cut off
-at a token count. `audit` reads the real peak from the transcript and reports
+The agent can't be cut off at a token count, so the limit is applied afterwards by
+ignoring later commits. `audit` reads the real peak from the transcript and reports
 whether the run was compacted. Discard runs that were. `audit` also lists any
 commands that mention a path inside this repo (it assumes a checkout named `boiler`).
+
+## Results
+
+See [results-bash.md](results-bash.md).
 
 ## Adding a task
 
@@ -45,6 +53,9 @@ Add `tasks/NAME.json` with the source directory, test command, protected files,
 vendored globs, and the features to keep. `hidden_tests` is a script that takes
 the original and submitted directories and prints
 `{"passed": n, "total": n, "failures": []}`.
+
+`prepare` is an optional script that edits the original first, and `add_files` puts
+extra files, such as tests, into the workspace. See `tasks/bash.json`.
 
 Don't use `make test` as the test command if the project has a `test/` folder:
 with the Makefile deleted, make finds the folder, does nothing and succeeds.
