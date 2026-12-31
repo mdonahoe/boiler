@@ -1,0 +1,232 @@
+package minimize
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// Most of the time in a trial goes on recompiling code that did not change. To
+// avoid that, trials run with small stand-ins for the C compilers first in PATH.
+// They reuse an object file when the preprocessed source is the same as before.
+
+// ShimFlag is the first argument when boil is standing in for a compiler.
+const ShimFlag = "--cc-shim"
+
+const (
+	cacheEnv  = "BOIL_CC_CACHE"
+	errorsEnv = "BOIL_CC_ERRORS"
+	exactEnv  = "BOIL_CC_EXACT" // keep -O and -g
+)
+
+// installShims writes the stand-ins and returns the environment to run with.
+func installShims(dir string) ([]string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0755); err != nil {
+		return nil, err
+	}
+	for _, name := range []string{"cc", "gcc", "clang", "c++", "g++", "clang++"} {
+		real, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		script := fmt.Sprintf("#!/bin/sh\nexec '%s' %s '%s' \"$@\"\n", self, ShimFlag, real)
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0755); err != nil {
+			return nil, err
+		}
+	}
+	var env []string
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "PATH=") {
+			env = append(env, entry)
+		}
+	}
+	return append(env, "PATH="+bin+":"+os.Getenv("PATH"), cacheEnv+"="+dir), nil
+}
+
+// ShimMain stands in for the compiler at args[0] and returns its exit code.
+func ShimMain(args []string) int {
+	compiler, rest := args[0], args[1:]
+	cache := os.Getenv(cacheEnv)
+	plan, ok := parseCompile(rest)
+	if cache == "" || !ok {
+		return runTool(compiler, rest)
+	}
+	if plan.compileOnly {
+		return compileCached(cache, compiler, plan.flags, plan.sources[0], plan.output)
+	}
+	// Compiling and linking in one step: compile each source by itself.
+	tmp, err := os.MkdirTemp(cache, "link_")
+	if err != nil {
+		return runTool(compiler, rest)
+	}
+	defer os.RemoveAll(tmp)
+	link := append([]string{}, rest...)
+	for i, index := range plan.sourceIndexes {
+		object := filepath.Join(tmp, fmt.Sprintf("%d.o", i))
+		if code := compileCached(cache, compiler, plan.flags, plan.sources[i], object); code != 0 {
+			return code
+		}
+		link[index] = object
+	}
+	return runTool(compiler, link)
+}
+
+type compilePlan struct {
+	compileOnly   bool
+	output        string
+	sources       []string
+	sourceIndexes []int
+	flags         []string // flags that affect compiling, not linking
+}
+
+var separateValue = map[string]bool{
+	"-I": true, "-D": true, "-U": true, "-include": true, "-imacros": true,
+	"-isystem": true, "-iquote": true, "-idirafter": true,
+}
+
+// parseCompile understands ordinary compile commands. Anything unusual returns
+// false and goes to the real compiler untouched.
+func parseCompile(args []string) (compilePlan, bool) {
+	var p compilePlan
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "-c":
+			p.compileOnly = true
+		case arg == "-o":
+			if i++; i >= len(args) {
+				return p, false
+			}
+			p.output = args[i]
+		case separateValue[arg]:
+			if i+1 >= len(args) {
+				return p, false
+			}
+			p.flags = append(p.flags, arg, args[i+1])
+			i++
+		case arg == "-L" || arg == "-l" || arg == "-Xlinker" || arg == "-T" || arg == "-u":
+			i++
+		case arg == "-E" || arg == "-S" || arg == "-" || strings.HasPrefix(arg, "-M") ||
+			strings.HasPrefix(arg, "@") || strings.HasPrefix(arg, "-x") ||
+			strings.HasPrefix(arg, "-X") || strings.HasPrefix(arg, "-save-temps") ||
+			arg == "--coverage" || strings.HasPrefix(arg, "-fprofile"):
+			return p, false
+		case strings.HasPrefix(arg, "-L") || strings.HasPrefix(arg, "-l") ||
+			strings.HasPrefix(arg, "-Wl,") || arg == "-shared" || arg == "-static" || arg == "-rdynamic":
+			// linking only
+		case arg == "-g" || arg == "-O" || (len(arg) == 3 && strings.HasPrefix(arg, "-O")):
+			// Trials don't need optimized code, and it is slow to compile. This is
+			// also stricter: the optimizer can hide a call to a deleted function.
+			// Clean checks do use the project's own flags.
+			if os.Getenv(exactEnv) != "" {
+				p.flags = append(p.flags, arg)
+			}
+		case strings.HasPrefix(arg, "-"):
+			p.flags = append(p.flags, arg)
+		default:
+			switch filepath.Ext(arg) {
+			case ".c", ".cc", ".cpp", ".cxx":
+				p.sources = append(p.sources, arg)
+				p.sourceIndexes = append(p.sourceIndexes, i)
+			}
+		}
+	}
+	if len(p.sources) == 0 || (p.compileOnly && len(p.sources) != 1) {
+		return p, false
+	}
+	if p.compileOnly && p.output == "" {
+		base := filepath.Base(p.sources[0])
+		p.output = strings.TrimSuffix(base, filepath.Ext(base)) + ".o"
+	}
+	return p, true
+}
+
+func compileCached(cache, compiler string, flags []string, source, output string) int {
+	compile := append(append([]string{}, flags...), "-c", source, "-o", output)
+	var text bytes.Buffer
+	pre := exec.Command(compiler, append(append([]string{}, flags...), "-E", "-P", source)...)
+	pre.Stdout = &text
+	if pre.Run() != nil {
+		return runTool(compiler, compile)
+	}
+	hash := sha256.New()
+	fmt.Fprintf(hash, "%s\x00%s\x00%s\x00", compiler, strings.Join(flags, "\x00"), filepath.Ext(source))
+	hash.Write(text.Bytes())
+	stored := filepath.Join(cache, fmt.Sprintf("%x", hash.Sum(nil)))
+	if object, err := os.ReadFile(stored + ".o"); err == nil {
+		if messages, err := os.ReadFile(stored + ".err"); err == nil {
+			os.Stderr.Write(messages)
+			if os.WriteFile(output, object, 0644) == nil {
+				return 0
+			}
+		}
+	}
+	var messages bytes.Buffer
+	cmd := exec.Command(compiler, compile...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, &messages
+	err := cmd.Run()
+	os.Stderr.Write(messages.Bytes())
+	if err != nil {
+		recordError(messages.Bytes())
+		return exitCode(err)
+	}
+	if object, err := os.ReadFile(output); err == nil {
+		store(stored+".err", messages.Bytes())
+		store(stored+".o", object)
+	}
+	return 0
+}
+
+// store writes a file in one step, so other trials never see half of it.
+func store(path string, data []byte) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "tmp_")
+	if err != nil {
+		return
+	}
+	_, err = tmp.Write(data)
+	if closeErr := tmp.Close(); err != nil || closeErr != nil || os.Rename(tmp.Name(), path) != nil {
+		os.Remove(tmp.Name())
+	}
+}
+
+func runTool(name string, args []string) int {
+	cmd := exec.Command(name, args...)
+	var messages bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, io.MultiWriter(os.Stderr, &messages)
+	err := cmd.Run()
+	if err != nil {
+		recordError(messages.Bytes())
+	}
+	return exitCode(err)
+}
+
+func recordError(messages []byte) {
+	path := os.Getenv(errorsEnv)
+	if path == "" {
+		return
+	}
+	if f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644); err == nil {
+		f.Write(messages)
+		f.Close()
+	}
+}
+
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() > 0 {
+		return exit.ExitCode()
+	}
+	return 1
+}
