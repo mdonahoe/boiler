@@ -90,9 +90,27 @@ func scanBraces(lines []string, c bool) []lineInfo {
 }
 
 // segment splits a file into nested units.
+// embedsC reports whether a file of some other kind, such as a yacc grammar,
+// holds C code.
+func embedsC(path string, lines []string) bool {
+	if usesBraces(path) || isDoc(path) {
+		return false
+	}
+	includes, closers := 0, 0
+	for _, line := range lines {
+		if strings.HasPrefix(line, "}") {
+			closers++
+		} else if strings.HasPrefix(line, "#") && includeRe.MatchString(line) {
+			includes++
+		}
+	}
+	return includes > 0 && closers > 0
+}
+
 func segment(path string, lines []string) []*unit {
-	if usesBraces(path) {
-		infos := scanBraces(lines, isC(path))
+	mixed := embedsC(path, lines)
+	if usesBraces(path) || mixed {
+		infos := scanBraces(lines, isC(path) || mixed)
 		units := segmentBraces(lines, infos, 0, len(lines), true)
 		if isC(path) {
 			for _, u := range units {
@@ -111,7 +129,15 @@ func segmentBraces(lines []string, infos []lineInfo, from, to int, top bool) []*
 		if first >= 0 {
 			u := &unit{start: start, end: end}
 			if end-first >= 3 {
-				u.children = segmentBraces(lines, infos, first+1, end-1, false)
+				// The body starts after the opening brace, which may be on its own line.
+				open := first
+				for i := first; i < end-1; i++ {
+					if !infos[i].directive && strings.Contains(infos[i].code, "{") {
+						open = i
+						break
+					}
+				}
+				u.children = segmentBraces(lines, infos, open+1, end-1, false)
 			}
 			units = append(units, u)
 		}

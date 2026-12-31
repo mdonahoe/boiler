@@ -46,6 +46,7 @@ type file struct {
 	keep    bool
 	mode    fs.FileMode
 	parents []string // files that include or import this one
+	groups  [][]int  // the #if, #else and #endif lines of each conditional
 }
 
 // state records deletions. Values are treated as immutable once shared.
@@ -133,6 +134,9 @@ func Run(opts Options) error {
 	if err := m.load(); err != nil {
 		return err
 	}
+	if err := remember(opts); err != nil {
+		return err
+	}
 	cache, err := m.cacheDir()
 	if err != nil {
 		return err
@@ -185,6 +189,9 @@ func Run(opts Options) error {
 		fmt.Println("Stopped at the time limit. Run it again to continue.")
 	} else {
 		fmt.Println("Nothing more can be removed at this level.")
+	}
+	if m2, s, err := resume(); err == nil {
+		m2.suggest(s)
 	}
 	return err
 }
@@ -292,7 +299,8 @@ func (m *minimizer) load() error {
 					f.lines, starts = splitWords(string(data))
 					remapUnits(f.units, starts)
 				}
-				f.infos = scanBraces(f.lines, isC(path))
+				f.infos = scanBraces(f.lines, isC(path) || embedsC(path, f.lines))
+				f.groups = conditionalGroups(f.infos)
 				f.weight = make([]int, len(f.lines))
 				for i, line := range f.lines {
 					text := strings.TrimSpace(line)
@@ -406,6 +414,22 @@ func (m *minimizer) apply(s *state, c candidate) (*state, int) {
 		if sp.whole {
 			n.gone[sp.path] = true
 			weight++
+		}
+	}
+	// Never delete only one end of an #if.
+	for path := range copied {
+		f, dead, old := m.files[path], n.dead[path], s.dead[path]
+		for _, group := range f.groups {
+			first, last := group[0], group[len(group)-1]
+			if n.gone[path] || dead[first] == dead[last] {
+				continue
+			}
+			for _, i := range group {
+				if dead[i] && (old == nil || !old[i]) {
+					dead[i] = false
+					weight -= f.weight[i]
+				}
+			}
 		}
 	}
 	return n, weight
@@ -1017,11 +1041,11 @@ func (m *minimizer) minimize(unread []span) error {
 		before := m.accepted - m.reverted
 
 		m.dropUncompiled(workers)
-		m.dropDead(workers)
+		m.dropDead(workers, nil)
 		if unused := m.unusedFiles(); len(unused) > 0 {
 			m.drain(workers, []candidate{{spans: unused}})
 		}
-		m.dropDead(workers)
+		m.dropDead(workers, nil)
 
 		if m.opts.Level != LevelDead {
 			if found := m.switches(); len(found) > 0 {
@@ -1029,7 +1053,7 @@ func (m *minimizer) minimize(unread []span) error {
 				m.drain(workers, found)
 				if m.accepted > kept {
 					m.dropUncompiled(workers)
-					m.dropDead(workers)
+					m.dropDead(workers, nil)
 				}
 			}
 			m.dropUnexecuted(workers)
@@ -1061,7 +1085,7 @@ func (m *minimizer) minimize(unread []span) error {
 				}
 			}
 			m.drain(workers, queue)
-			m.dropDead(workers)
+			m.dropDead(workers, nil)
 		}
 		if m.accepted-m.reverted == before {
 			break
@@ -1183,15 +1207,19 @@ func (m *minimizer) dropUnexecuted(workers []*worker) {
 		if left := m.tryLearning(workers[0], blocks, noNames); len(left) > 0 {
 			m.drain(workers, []candidate{{spans: left}})
 		}
-		m.dropDead(workers)
+		m.dropDead(workers, nil)
 	}
 	m.tryLearning(workers[0], functions, m.definedIn)
-	m.dropDead(workers)
+	m.dropDead(workers, nil)
 }
 
 // dropDead repeatedly removes everything that has become unreachable.
-func (m *minimizer) dropDead(workers []*worker) {
+// Names in known are not tried.
+func (m *minimizer) dropDead(workers []*worker, known map[string]bool) {
 	needed := map[string]bool{}
+	for name := range known {
+		needed[name] = true
+	}
 	for !m.expired() && m.runErr == nil {
 		before := m.accepted - m.reverted
 		spans := m.deadUnits(needed)

@@ -15,21 +15,30 @@ drops unrelated files and unused code much faster than you can.
      (apart from ones it creates or keeps in {tools})
    - exit non-zero if the build fails, and print the same thing every time
    - be quick, since it runs hundreds of times. Put a `timeout` on each run.
-2. Run it (at most 9 minutes at a time; ask for a long enough command timeout):
+2. Let it clear the bulk, then run the tests and commit:
    ```
    cd {workspace}
-   {tools}/boil --minimize --level dead --time 4m --same-output-as $(git rev-list --max-parents=0 HEAD) \
+   {tools}/boil --minimize --level dead --time 2m --same-output-as $(git rev-list --max-parents=0 HEAD) \
      --keep {keep} sh {tools}/check.sh
    ```
-   It edits the workspace in place. Run the tests, then commit.
-3. Run it again with a higher `--level`, committing after each:
-   - `dead`: unused files, functions, types and macros. Safe and quick.
-   - `functions`: also tries every other function, file and `#if` block.
-   - `blocks`: also tries multi-line blocks inside functions.
-   - `lines`: also tries single statements. Only as safe as your check script.
-4. In between, cut what needs judgment by hand: remove the *use* of an unwanted
-   feature (a call, a table entry, a branch), then rerun boil to clear out
-   everything that becomes unused.
+   It edits the workspace in place. This level only removes what can't be reached, so a
+   simple check script is enough and you can improve it afterwards. Allow the command a minute more
+   than `--time`.
+3. It ends by listing the names that would free the most code if they went, and
+   where they are used. You decide, going by the lists of features:
+   - `boil --cut NAME,NAME,...` deletes functions, types, macros or files, the
+     statements that use them, and whatever only they needed. It changes nothing
+     unless the check still passes. If it fails, it says what broke.
+   - `boil --need NAME,...` stops it suggesting those names.
+   - `boil --suggest` shows the list again. It is instant.
+
+   Each cut takes up to a minute, so name everything you don't need in one go. Names
+   that aren't on the list work too. Commit after each successful cut. You rarely
+   need to read the source.
+4. When the list has nothing left to cut and your check script covers every listed
+   feature, run step 2 again with `--level blocks`. It deletes whatever the check
+   never runs, so gaps in the check become missing features. `--level lines` also
+   tries single statements.
 
 If it stops at the time limit, run it again to continue. If it rejects your check
 script, it prints why. `BOIL_VERBOSE=1` shows more.

@@ -43,6 +43,9 @@ func main() {
 	level := flag.String("level", minimize.LevelFunctions, "with --minimize: dead, functions, blocks or lines (safest to most aggressive)")
 	limit := flag.Duration("time", 8*time.Minute, "with --minimize: stop after this long")
 	sameAs := flag.String("same-output-as", "", "with --minimize: the command must also print exactly what it prints at this commit")
+	cut := flag.String("cut", "", "after --minimize: delete these names or files, their uses, and what only they needed (comma-separated)")
+	need := flag.String("need", "", "after --minimize: stop suggesting these names (comma-separated)")
+	suggest := flag.Bool("suggest", false, "after --minimize: show which names to cut to free the most code")
 	jobs := flag.Int("jobs", 0, "with --minimize: number of parallel trials (default: number of CPUs)")
 	ignoreDirty := flag.Bool("ignore-dirty", false, "Allow boiling of git additions, even though they might get lost")
 
@@ -96,6 +99,23 @@ func main() {
 
 	// Remaining args are the command
 	command := flag.Args()
+
+	if *cut != "" || *need != "" || *suggest {
+		var err error
+		switch {
+		case *cut != "":
+			err = minimize.Cut(strings.Split(*cut, ","))
+		case *need != "":
+			err = minimize.Need(strings.Split(*need, ","))
+		default:
+			err = minimize.Suggest()
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 
 	if *minimizeMode {
 		options := minimize.Options{Command: command, Level: *level, Limit: *limit, Jobs: *jobs, SameAs: *sameAs}
