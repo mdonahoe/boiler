@@ -15,7 +15,7 @@ drops unrelated files and unused code much faster than you can.
      (apart from ones it creates or keeps in {tools})
    - exit non-zero if the build fails, and print the same thing every time
    - be quick, since it runs hundreds of times. Put a `timeout` on each run.
-2. Let it clear the bulk, then run the tests and commit:
+2. Let it clear the bulk, then run the tests:
    ```
    cd {workspace}
    {tools}/boil --minimize --level dead --time 2m --same-output-as $(git rev-list --max-parents=0 HEAD) \
@@ -33,7 +33,7 @@ drops unrelated files and unused code much faster than you can.
    - `boil --suggest` shows the list again. It is instant.
 
    Each cut takes up to a minute, so name everything you don't need in one go. Names
-   that aren't on the list work too. Commit after each successful cut. You rarely
+   that aren't on the list work too. You rarely
    need to read the source.
 4. When the list has nothing left to cut and your check script covers every listed
    feature, run step 2 again with `--level blocks`. It deletes whatever the check

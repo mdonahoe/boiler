@@ -53,7 +53,8 @@ network or start other agents. Run commands in the foreground (commands are cut
 off after two minutes unless you ask for a longer timeout, up to ten).
 
 **Stop after {minutes} minutes.** Only commits made within {minutes} minutes and
-within the context budget are scored, so commit something early and often. Check
+within the context budget are scored, so commit after every
+step that passes the tests, starting with the first easy one. Check
 the time with `date`.
 
 {arm_instructions}
