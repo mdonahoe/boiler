@@ -1,0 +1,50 @@
+# Boiling benchmark
+
+Can an agent reduce a large project to a few features, using deletions only? And
+does giving it `boil` help? The same task is run in two arms:
+
+- `raw`: the agent and whatever it writes itself
+- `boil`: the same, plus the `boil` binary and a short guide to it
+
+## Running it
+
+```bash
+make boil
+python3 bench/bench.py setup tree-sitter raw /some/dir/raw1    # prints the prompt
+# give the prompt to a fresh agent, then:
+python3 bench/bench.py score tree-sitter /some/dir/raw1
+python3 bench/bench.py audit /path/to/agent-transcript.jsonl
+```
+
+Use a directory outside this repo, so the agent doesn't stumble on the hidden
+tests or a finished `after/`. `--context-budget` and `--minutes` change the
+limits in the prompt.
+
+## Scoring
+
+A run is **valid** if it follows the deletions-only rule (`tests/subset_rule.py`),
+leaves the tests alone and passes them. Valid runs are compared on:
+
+1. Hidden tests passed: the listed features on inputs the agent never saw
+2. Lines of code left (no blanks, comments, tests or vendored code)
+3. Files left
+4. Cost: peak context, output tokens and time
+
+Only the last commit is scored, so build output and helper scripts don't count.
+
+## The context limit
+
+The budget is a request in the prompt, not a hard cap: the agent can't be cut off
+at a token count. `audit` reads the real peak from the transcript and reports
+whether the run was compacted. Discard runs that were. `audit` also lists any
+commands that mention a path inside this repo (it assumes a checkout named `boiler`).
+
+## Adding a task
+
+Add `tasks/NAME.json` with the source directory, test command, protected files,
+vendored globs, and the features to keep. `hidden_tests` is a script that takes
+the original and submitted directories and prints
+`{"passed": n, "total": n, "failures": []}`.
+
+Don't use `make test` as the test command if the project has a `test/` folder:
+with the Makefile deleted, make finds the folder, does nothing and succeeds.
