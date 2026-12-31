@@ -52,6 +52,10 @@ func installShims(dir string) ([]string, error) {
 if [ -z "$%[1]s" ] || [ -n "$BOIL_IN_MAKE" ]; then exec '%[2]s' "$@"; fi
 BOIL_IN_MAKE=1 '%[2]s' "$@" 2>>"$%[1]s"
 code=$?
+if [ $code != 0 ]; then
+	# Make stops at the first missing file. A dry run that keeps going names them all.
+	BOIL_IN_MAKE=1 '%[2]s' -k -n "$@" 2>&1 >/dev/null </dev/null | grep 'No rule to make target' >>"$%[1]s"
+fi
 cat "$%[1]s" >&2
 exit $code
 `, errorsEnv, real)

@@ -459,6 +459,14 @@ func (m *minimizer) newWorker(s *state) (*worker, error) {
 			}
 		}
 	}
+	// Give every file the same age. Otherwise make may think that a checked-in
+	// generated file is older than its source, and try to generate it again.
+	when := time.Now().Add(-time.Hour)
+	for _, path := range m.paths {
+		if !s.gone[path] && m.files[path].mode&os.ModeSymlink == 0 {
+			os.Chtimes(filepath.Join(w.dir, path), when, when)
+		}
+	}
 	return w, nil
 }
 
@@ -626,7 +634,11 @@ func (m *minimizer) cleanCheck(s *state) (bool, string) {
 	}
 	defer w.close()
 	w.exact = true
-	return w.run()
+	ok, output := w.run()
+	if !ok && os.Getenv("BOIL_VERBOSE") != "" {
+		fmt.Printf("A clean build with the project's own flags failed:\n%s\n", tail(output, 1500))
+	}
+	return ok, output
 }
 
 // markUnread backdates every file's access time, so that unread can tell which
