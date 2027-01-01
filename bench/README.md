@@ -1,10 +1,11 @@
 # Boiling benchmark
 
 Can an agent reduce a large project to a few features, using deletions only? And
-does giving it `boil` help? The same task is run in two arms:
+does giving it `boil` help? The same task is run in these arms:
 
 - `raw`: the agent and whatever it writes itself
 - `boil`: the same, plus the `boil` binary and a short guide to it
+- `boil_dev`: the same, plus boil's source, which the agent is asked to improve as it goes
 
 ## Running it
 
@@ -16,6 +17,11 @@ python3 bench/bench.py score tree-sitter /some/dir/raw1
 python3 bench/bench.py audit /path/to/agent-transcript.jsonl
 python3 bench/bench.py calls /path/to/agent-transcript.jsonl   # every command it ran
 ```
+
+`history TASK DIR TRANSCRIPT` scores every commit with its time and cost, to plot size
+against either. Cost is in input-token equivalents: output counts 5 times, cached reads
+0.1 and cache writes 1.25. `--more` uses the task's larger set of random hidden tests.
+`setup --context-budget 0` leaves out the token limit.
 
 Read the commands too: an agent given boil may never run it.
 

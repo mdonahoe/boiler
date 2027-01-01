@@ -6,8 +6,9 @@ Benchmark for boiling a large project down to a few features.
     bench.py score TASK DIR         score the last commit in DIR/workspace
     bench.py audit TRANSCRIPT       report context use from an agent transcript
     bench.py calls TRANSCRIPT       list what the agent actually ran, in order
+    bench.py history TASK DIR TRANSCRIPT    score every commit, with its time and cost
 
-ARM is "raw" (no boil) or "boil". See README.md.
+ARM is "raw" (no boil), "boil" or "boil_dev" (boil and its source). See README.md.
 """
 
 import argparse
@@ -114,6 +115,21 @@ def make_original(task, directory):
         shutil.copy(os.path.join(BOILER_DIR, path), directory)
 
 
+def copy_boiler(directory):
+    """Copy this repo for an agent to work on, without the benchmark and its answers."""
+    os.makedirs(directory)
+    export = subprocess.Popen(["git", "-C", BOILER_DIR, "archive", "HEAD"], stdout=subprocess.PIPE)
+    subprocess.run(["tar", "x", "-C", directory, "--exclude=bench", "--exclude=.beads",
+                    "--exclude=example_repos"], stdin=export.stdout, check=True)
+    if export.wait() != 0:
+        raise RuntimeError("could not export boiler")
+    git(directory, "init", "-q")
+    git(directory, "config", "user.name", "bench")
+    git(directory, "config", "user.email", "bench@example.invalid")
+    git(directory, "add", "-A", "-f")
+    git(directory, "commit", "-qm", "boiler")
+
+
 def setup(task_name, arm, directory, context_budget, minutes):
     task = load_task(task_name)
     directory = os.path.abspath(directory)
@@ -125,8 +141,10 @@ def setup(task_name, arm, directory, context_budget, minutes):
     git(workspace, "config", "user.email", "bench@example.invalid")
     git(workspace, "add", "-A", "-f")
     git(workspace, "commit", "-qm", "original")
-    if arm == "boil":
+    if arm != "raw":
         shutil.copy(os.path.join(BOILER_DIR, "boil"), tools)
+    if arm == "boil_dev":
+        copy_boiler(os.path.join(tools, "boiler"))
 
     def read(name):
         with open(os.path.join(BENCH_DIR, name)) as f:
@@ -135,7 +153,15 @@ def setup(task_name, arm, directory, context_budget, minutes):
     def bullets(items):
         return "\n".join("- " + item for item in items)
 
-    prompt = read("prompt.md").replace("{arm_instructions}", read(f"prompt_{arm}.md").strip())
+    limits, stopping = read("prompt_limited.md" if context_budget else "prompt_unlimited.md").split("\n----\n")
+    prompt = read("prompt.md").replace("{limits}", limits.strip()).replace("{stopping}", stopping.strip())
+    if not context_budget:
+        for old, new in {"Only the last commit on the branch you start on is scored.": "Commits on the branch you start on are scored.",
+                         "Stop while you still have budget, with": "Stop in good time, with"}.items():
+            assert old in prompt
+            prompt = prompt.replace(old, new)
+    prompt = prompt.replace("{arm_instructions}", read(f"prompt_{arm}.md").strip())
+    prompt = prompt.replace("{boil_guide}", read("prompt_boil.md").strip())
     for key, value in {
         "workspace": workspace,
         "tools": tools,
@@ -154,11 +180,13 @@ def setup(task_name, arm, directory, context_budget, minutes):
     return prompt
 
 
-def score(task_name, directory, before=None):
+def score(task_name, directory, before=None, commit=None, more=False):
+    """Score a commit, or the last one before a time. more: run many more random hidden tests."""
     task = load_task(task_name)
     workspace = os.path.join(directory, "workspace")
-    find = ["git", "rev-list", "-1"] + ([f"--before={int(before)}"] if before else []) + ["HEAD"]
-    commit = subprocess.run(find, cwd=workspace, check=True, capture_output=True, text=True).stdout.strip()
+    if not commit:
+        find = ["git", "rev-list", "-1"] + ([f"--before={int(before)}"] if before else []) + ["HEAD"]
+        commit = subprocess.run(find, cwd=workspace, check=True, capture_output=True, text=True).stdout.strip()
 
     with tempfile.TemporaryDirectory(prefix="bench_") as tmp:
         original, submission = os.path.join(tmp, "original"), os.path.join(tmp, "submission")
@@ -188,7 +216,8 @@ def score(task_name, directory, before=None):
         visible = subprocess.run(["timeout", "-k", "5", "600", "sh", "-c", task["test_command"]],
                                  cwd=submission, capture_output=True, text=True)
         hidden = subprocess.run(
-            [sys.executable, os.path.join(BOILER_DIR, task["hidden_tests"]), original, submission],
+            [sys.executable, os.path.join(BOILER_DIR, task["hidden_tests"]), original, submission]
+            + (task["more_hidden_tests"] if more else []),
             capture_output=True, text=True, timeout=1800)
         if hidden.returncode != 0:
             raise RuntimeError("hidden tests crashed:\n" + hidden.stderr)
@@ -274,6 +303,52 @@ def audit(transcript):
     }
 
 
+# What each kind of token costs, relative to an input token.
+PRICES = {"input_tokens": 1, "cache_creation_input_tokens": 1.25, "cache_read_input_tokens": 0.1, "output_tokens": 5}
+
+
+def read_costs(transcript):
+    """Return (time, cost) for each model reply, in input-token equivalents."""
+    replies = {}
+    with open(transcript) as f:
+        for line in f:
+            event = json.loads(line)
+            message = event.get("message") or {}
+            if event.get("type") == "assistant" and message.get("usage") and event.get("timestamp"):
+                now = datetime.datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00")).timestamp()
+                first = replies.get(message.get("id"), (now,))[0]
+                replies[message.get("id")] = (first, message["usage"])
+    return [(when, sum(price * (usage.get(kind) or 0) for kind, price in PRICES.items()))
+            for when, usage in replies.values()]
+
+
+def history(task_name, directory, transcript, minutes, more):
+    """Score every commit made in time."""
+    costs = read_costs(transcript)
+    start = min(when for when, _ in costs)
+    log = subprocess.run(["git", "log", "--reverse", "--format=%H %ct %s"], cwd=os.path.join(directory, "workspace"),
+                         check=True, capture_output=True, text=True).stdout.splitlines()
+    points = []
+    for n, line in enumerate(log):
+        commit, when, message = line.split(" ", 2)
+        elapsed = max(0, int(when) - start) / 60 if n else 0
+        if elapsed > minutes:
+            break
+        result = score(task_name, directory, commit=commit, more=more)
+        hidden = result["hidden_tests"]
+        points.append({
+            "commit": commit[:10], "message": message, "minutes": round(elapsed, 1),
+            "cost": round(sum(c for w, c in costs if w <= int(when))) if n else 0,
+            "lines": result["size"]["lines"], "files": result["size"]["files"],
+            "valid": result["valid"], "violations": result["violations"][:5],
+            "passed": hidden["passed"], "total": hidden["total"], "failures": hidden["failures"],
+        })
+        print(json.dumps({k: v for k, v in points[-1].items() if k != "failures"}), file=sys.stderr, flush=True)
+    last = max(when for when, _ in costs)
+    return {"task": task_name, "points": points, "minutes": round((last - start) / 60, 1),
+            "cost": round(sum(c for _, c in costs))}
+
+
 def print_calls(transcript, width):
     """Print each tool call: minutes in, context used, seconds taken, and the command."""
     _, calls, info = read_steps(transcript)
@@ -294,9 +369,9 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     p = commands.add_parser("setup")
     p.add_argument("task")
-    p.add_argument("arm", choices=["raw", "boil"])
+    p.add_argument("arm", choices=["raw", "boil", "boil_dev"])
     p.add_argument("dir")
-    p.add_argument("--context-budget", type=int, default=100_000)
+    p.add_argument("--context-budget", type=int, default=100_000, help="0 for no limit")
     p.add_argument("--minutes", type=int, default=30)
     p = commands.add_parser("score")
     p.add_argument("task")
@@ -309,6 +384,12 @@ def main():
     p = commands.add_parser("calls")
     p.add_argument("transcript")
     p.add_argument("--width", type=int, default=300)
+    p = commands.add_parser("history")
+    p.add_argument("task")
+    p.add_argument("dir")
+    p.add_argument("transcript")
+    p.add_argument("--minutes", type=float, default=60)
+    p.add_argument("--more", action="store_true", help="run the task's larger set of hidden tests")
     args = parser.parse_args()
 
     if args.command == "setup":
@@ -318,6 +399,8 @@ def main():
         if args.transcript:
             before = limit_time(args.transcript, args.minutes, args.context_budget)
         print(json.dumps(score(args.task, args.dir, before), indent=2))
+    elif args.command == "history":
+        print(json.dumps(history(args.task, args.dir, args.transcript, args.minutes, args.more), indent=1))
     elif args.command == "audit":
         print(json.dumps(audit(args.transcript), indent=2))
     else:

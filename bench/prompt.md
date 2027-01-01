@@ -30,11 +30,7 @@ It is a git repository containing the full original project.
 Breaking a rule makes the result invalid, whatever its size. Don't spend effort
 deleting comments; they don't count and they help the reader.
 
-## Working in one context
-You have about {context_budget} tokens of context for the whole job, including
-everything you read and every command's output. You must finish in one run,
-without your context being compacted. If it is compacted, the run doesn't count.
-So:
+{limits}
 - Don't read large files whole. Search, and read narrow ranges.
 - Send build and test output to a file and look at only the end of it.
 - Prefer scripts that make and check many deletions at once over editing by hand.
@@ -52,10 +48,7 @@ copy of it, or these tests anywhere else on the machine, and don't use the
 network or start other agents. Run commands in the foreground (commands are cut
 off after two minutes unless you ask for a longer timeout, up to ten).
 
-**Stop after {minutes} minutes.** Only commits made within {minutes} minutes and
-within the context budget are scored, so commit after every
-step that passes the tests, starting with the first easy one. Check
-the time with `date`.
+{stopping}
 
 {arm_instructions}
 

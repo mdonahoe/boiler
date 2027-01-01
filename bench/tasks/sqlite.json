@@ -16,6 +16,7 @@
   "c_like": [".y", ".in"],
   "hash_like": [".tcl"],
   "hidden_tests": "bench/tasks/sqlite/hidden.py",
+  "more_hidden_tests": ["--random", "1000"],
   "features": [
     "`make sqlite3d` builds the `sqlite3d` shell from the separate source files, using the settings in `Makefile`.",
     "`./sqlite3d FILE \"SELECT * FROM t\"`, with exactly those two arguments and its output going to a pipe or file, prints exactly what it does now and has the same exit status. FILE changes; the query never does.",

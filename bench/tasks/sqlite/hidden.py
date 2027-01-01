@@ -3,9 +3,12 @@
 Hidden tests for the sqlite task: compares `sqlite3d FILE "SELECT * FROM t"` from
 the original and submitted programs, on fixed and random databases.
 
-Usage: hidden.py ORIGINAL_DIR SUBMISSION_DIR
+Usage: hidden.py ORIGINAL_DIR SUBMISSION_DIR [--random COUNT]
+
+A larger count starts with the same databases as a smaller one.
 """
 
+import concurrent.futures
 import json
 import os
 import random
@@ -152,10 +155,24 @@ def random_case(rng):
     return sql
 
 
+def compare(programs, case):
+    """Return whether both programs do the same with this database."""
+    results = []
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "test.db")
+        for program in programs:
+            create(path, case)
+            results.append(run(program, tmp, "test.db"))
+            if os.path.exists(path):
+                os.remove(path)
+    return results[0] == results[1]
+
+
 def main():
+    count = int(sys.argv[sys.argv.index("--random") + 1]) if "--random" in sys.argv else 80
     cases = dict(FIXED)
     rng = random.Random(11)
-    for i in range(80):
+    for i in range(count):
         cases[f"random {i}"] = random_case(rng)
     programs = []
     for directory in sys.argv[1:3]:
@@ -164,20 +181,9 @@ def main():
             print(json.dumps({"passed": 0, "total": len(cases), "failures": ["build failed: " + errors[-500:]]}))
             return
         programs.append(os.path.join(os.path.abspath(directory), "sqlite3d"))
-    failures = []
-    with tempfile.TemporaryDirectory() as tmp:
-        path = os.path.join(tmp, "test.db")
-        for name, case in cases.items():
-            results = []
-            for program in programs:
-                create(path, case)
-                results.append(run(program, tmp, "test.db"))
-                if os.path.exists(path):
-                    os.remove(path)
-            if "--show" in sys.argv:
-                print(name, [str(part)[:60] for part in results[0]], file=sys.stderr)
-            if results[0] != results[1]:
-                failures.append(name)
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        same = list(pool.map(lambda case: compare(programs, case), cases.values()))
+    failures = [name for name, ok in zip(cases, same) if not ok]
     print(json.dumps({"passed": len(cases) - len(failures), "total": len(cases), "failures": failures}))
 
 
