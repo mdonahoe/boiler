@@ -33,11 +33,12 @@ isn't evidence that it is better elsewhere. That needs another project.
 | Cost of the whole run | 9.2M | 5.0M | 5.8M | 5.0M |
 | Peak context | 587k | 304k | 304k | 299k |
 
-**By the rule above, boil does better**: its good commits are smaller than raw's, and it
-reached every size that raw's good commits did except the first step, for less. Raw 2 was
-the cheapest to 240,861 lines (0.7M, against 1.3M for boil 2 at 199,782).
+**By the rule above, the result is mixed.** Boil's smallest good commits are smaller than
+raw's (27,151 and 108,497, against 240,861 and none). But raw 2 reached the only size where
+both arms have good commits for less: 240,861 lines for 0.7M, where boil 2 needed 1.3M and
+boil 1 2.2M to get that low. Below that size, only boil has good commits.
 
-**That verdict depends on the strictness of the rule.** Raw 1 is smaller than both boil
+**It also depends on how strict the rule is.** Raw 1 is smaller than both boil
 runs, and reached 23,175 lines for 2.9M, where boil 1 had 44,115 for 3.2M and boil 2 had
 34,361 for 3.7M. It fails one database of 1,071, in every commit but the first, which fails
 two. Boil 2 also ends one database short. If one failure were allowed, the smallest would be:
@@ -67,3 +68,12 @@ So: the best run was raw, the worst run was raw, and both boil runs landed close
   between the arms.
 - The container restarted early in raw 1. The longest gap in its log is about 2 minutes.
 - A 1,071-database test still isn't proof that a version is correct.
+
+## Afterwards
+
+That last bug is fixed. On boil 1's tree from just before it hit the bug, 75 seconds of
+`--level blocks` removed nothing with the old boil and 6,369 lines with the new one. If such
+a build still fails, boil now says so. None of the results above include the fix.
+
+Not fixed: the first pass on an untouched project, which did badly in all five boil runs
+here and in the 15-minute set, because SQLite's build reads every file in the project.
