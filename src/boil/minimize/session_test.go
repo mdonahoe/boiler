@@ -106,6 +106,30 @@ func TestBlocksEmptiesFunctionsThatNeverRun(t *testing.T) {
 	}
 }
 
+// Optimizing can hide a call to a function that is gone. The builds that look for
+// unused code don't optimize, and used to fail without a word.
+func TestBlocksWhenOnlyAnOptimizedBuildLinks(t *testing.T) {
+	for _, tool := range []string{"gcc", "gcov", "make"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("needs " + tool)
+		}
+	}
+	project(t, map[string]string{
+		"Makefile": "a: a.o\n\tgcc -o a a.o\n%.o: %.c\n\tgcc -O1 -c -o $@ $<\n",
+		"a.c": "#include <stdio.h>\nvoid gone(void);\nint main(int argc, char **argv)\n{\n\tint never = 0;\n\tif (never)\n\t\tgone();\n" +
+			"\tif (argc > 1)\n\t\tputs(\"rare\");\n\tputs(\"hi\");\n\treturn 0;\n}\n",
+	})
+	command := []string{"sh", "-c", "make -s a && ./a"}
+	commit := strings.TrimSpace(run(t, "git", "rev-parse", "HEAD"))
+	if err := Run(Options{Command: command, Level: LevelBlocks, Limit: time.Minute, SameAs: commit}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile("a.c")
+	if strings.Contains(string(data), "rare") || !strings.Contains(string(data), "hi") {
+		t.Errorf("want only the code that prints hi:\n%s", data)
+	}
+}
+
 func run(t *testing.T, name string, args ...string) string {
 	t.Helper()
 	out, err := exec.Command(name, args...).CombinedOutput()
