@@ -119,9 +119,13 @@ def setup(task_name, arm, directory, minutes):
     git(workspace, "config", "user.email", "bench@example.invalid")
     git(workspace, "add", "-A", "-f")
     git(workspace, "commit", "-qm", "original")
-    for path in ("bench/check.py", "bench/valid.py", "bench/size.py", "bench/time_left.py", "tests/subset_rule.py",
-                 f"bench/tasks/{task_name}/cases.py") + (("boil",) if arm == "boil" else ()):
+    for path in ("bench/check.py", "bench/valid.py", "bench/size.py", "bench/time_left.py", "tests/subset_rule.py") + (("boil",) if arm == "boil" else ()):
         shutil.copy(os.path.join(BOILER_DIR, path), tools)
+    with open(os.path.join(BENCH_DIR, "tasks", task_name, "cases.py")) as f, open(os.path.join(tools, "cases.py"), "w") as g:
+        code, found = re.subn(r', "held": \d+', "", f.read())  # the agent mustn't know the hidden cases
+        if found != 1:
+            raise RuntimeError("could not take the hidden seed out of cases.py")
+        g.write(code)
     with open(os.path.join(tools, "valid.json"), "w") as f:
         json.dump({"workspace": workspace, **{k: task[k] for k in ("vendored", "c_like", "hash_like") if k in task}}, f)
     with open(os.path.join(directory, "minutes"), "w") as f:

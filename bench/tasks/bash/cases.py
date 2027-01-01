@@ -235,7 +235,7 @@ def cases(kind):
         for name, script in FIXED.items():
             yield name, ("-c", script)
             yield name + ", from a file", ("file", script)
-    rng = random.Random({"check": 21, "held": 1021}[kind])
+    rng = random.Random({"check": 21, "held": 26027411}[kind])
     for i in range(250):
         yield f"random {i}", (rng.choice(["-c", "file"]), Script(rng).script())
 

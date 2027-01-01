@@ -47,7 +47,7 @@ def cases(kind):
     if kind == "check":
         for i, data in enumerate(FIXED + [b"", b'{"b":[1,2,{"c":null}],"a":{"x":true,"y":false},"e":[],"o":{}}']):
             yield f"fixed {i}", data
-    rng = random.Random({"check": 7, "held": 1007}[kind])
+    rng = random.Random({"check": 7, "held": 32987006}[kind])
     for i in range(200):
         yield f"random {i}", "\n".join(value(rng) for _ in range(rng.randrange(1, 5))).encode()
     for i in range(150):

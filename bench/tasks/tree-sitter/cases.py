@@ -198,7 +198,7 @@ def cases(kind):
             for i, query in enumerate((PY_QUERIES if name.endswith(".py") else C_QUERIES) + BAD_QUERIES):
                 yield f"{name} {i}", (name, text, query)
         yield "missing", ("missing.c", None, "(identifier) @i")
-    rng = random.Random({"check": 31, "held": 1031}[kind])
+    rng = random.Random({"check": 31, "held": 63994772}[kind])
     for i in range(300):
         language = rng.choice(["c", "py"])
         yield f"random {i}", ("file." + language, Source(rng, language).file(), random_query(rng, language))

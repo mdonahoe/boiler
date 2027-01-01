@@ -276,7 +276,7 @@ def random_repository(seed):
 def cases(kind):
     if kind == "check":
         yield from fixed()
-    first = {"check": 100, "held": 1100}[kind]
+    first = {"check": 100, "held": 49380077}[kind]
     for seed in range(first, first + 60):
         yield f"random {seed}", random_repository(seed)
 

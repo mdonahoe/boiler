@@ -21,3 +21,7 @@ To keep in mind:
   needed function held up the removal of all others, and small off switches took most of the
   time on a large project.
 - The advice was written from runs on some of these projects.
+
+Changed after the second run: `cases.py`, which agents can read, gave the seed for the held
+cases. The advice agent on tree-sitter noticed and reported it, and says it didn't use it. The held
+seeds were replaced before anything was scored, and agents' copies no longer have them.

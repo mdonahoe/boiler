@@ -180,7 +180,7 @@ def indexed_case(rng):
 def cases(kind):
     if kind == "check":
         yield from FIXED.items()
-    first = {"check": 11, "held": 1011}[kind]
+    first = {"check": 11, "held": 21356469}[kind]
     for n, (name, make, count) in enumerate((("random", random_case, 200), ("added", added_case, 100), ("indexed", indexed_case, 60))):
         rng = random.Random(first + n)
         for i in range(count):
