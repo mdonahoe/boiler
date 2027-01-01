@@ -22,6 +22,7 @@ import (
 // Levels, from safest to most aggressive.
 const (
 	LevelDead      = "dead"      // files and definitions that nothing refers to
+	LevelSwitches  = "switches"  // also features that the project has a macro to leave out
 	LevelFunctions = "functions" // also any whole file or top-level definition
 	LevelBlocks    = "blocks"    // also multi-line blocks inside them
 	LevelLines     = "lines"     // also single statements
@@ -87,14 +88,15 @@ type candidate struct {
 func (c candidate) rank() int { return max(c.weight, c.priority) }
 
 type minimizer struct {
-	opts     Options
-	root     string
-	files    map[string]*file
-	paths    []string
-	deadline time.Time
-	timeout  time.Duration
-	env      []string
-	expected *string // required stdout, if any
+	switchTries map[string]int // how often each off switch failed
+	opts        Options
+	root        string
+	files       map[string]*file
+	paths       []string
+	deadline    time.Time
+	timeout     time.Duration
+	env         []string
+	expected    *string // required stdout, if any
 
 	mu        sync.Mutex
 	current   *state
@@ -118,9 +120,9 @@ func Run(opts Options) error {
 		return fmt.Errorf("--minimize needs a test command")
 	}
 	switch opts.Level {
-	case LevelDead, LevelFunctions, LevelBlocks, LevelLines:
+	case LevelDead, LevelSwitches, LevelFunctions, LevelBlocks, LevelLines:
 	default:
-		return fmt.Errorf("unknown level %q (use dead, functions, blocks or lines)", opts.Level)
+		return fmt.Errorf("unknown level %q (use dead, switches, functions, blocks or lines)", opts.Level)
 	}
 	if opts.Jobs < 1 {
 		opts.Jobs = runtime.NumCPU()
@@ -138,6 +140,8 @@ func Run(opts Options) error {
 		failed:   map[string]bool{},
 		learned:  map[string]bool{},
 		started:  time.Now(),
+
+		switchTries: map[string]int{},
 	}
 	m.confirmed = m.current
 	defer m.saveOnSignal()()
@@ -650,7 +654,7 @@ func (w *worker) runOutput() (bool, string) {
 		cmd.Stdout = io.MultiWriter(log, &stdout)
 	}
 	cmd.WaitDelay = 2 * time.Second // don't wait for background processes holding stdout
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return false, err.Error()
 	}
@@ -661,8 +665,10 @@ func (w *worker) runOutput() (bool, string) {
 	case <-ctx.Done():
 		err = ctx.Err()
 	}
-	// Also stops anything the command left running.
+	// Also stops anything the command left running. That may be in a group of its
+	// own, as timeout(1) makes one, but it is still in the same session.
 	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	exec.Command("pkill", "-KILL", "-s", strconv.Itoa(cmd.Process.Pid)).Run()
 	if err != nil && ctx.Err() != nil {
 		<-done
 	}
@@ -1126,7 +1132,11 @@ func (m *minimizer) minimize(unread []span) error {
 
 		// The cheapest large deletions come first, so that there is less to build.
 		m.dropDead(workers)
-		if m.opts.Level == LevelDead {
+		if m.opts.Level != LevelDead {
+			m.useOffSwitches(workers)
+			m.dropDead(workers)
+		}
+		if m.opts.Level == LevelDead || m.opts.Level == LevelSwitches {
 			m.dropUnlinked(workers)
 		} else {
 			m.dropUnexecuted(workers)
@@ -1140,7 +1150,7 @@ func (m *minimizer) minimize(unread []span) error {
 		}
 		m.dropDead(workers)
 
-		if m.opts.Level != LevelDead {
+		if m.opts.Level != LevelDead && m.opts.Level != LevelSwitches {
 			if found := m.switches(); len(found) > 0 {
 				kept := m.accepted
 				m.drain(workers, found)
@@ -1583,6 +1593,10 @@ func (m *minimizer) dropUncompiled(workers []*worker) []span {
 		return nil
 	}
 	branches, wrappers := m.uncompiled()
+	if m.opts.Level == LevelDead {
+		// Half an off switch is no use to a later run that could turn it on.
+		branches, wrappers = m.sparingOffSwitches(branches), m.sparingOffSwitches(wrappers)
+	}
 	m.note("found %d branches that aren't compiled", len(branches))
 	m.leftovers = append(m.leftovers, m.tryLearning(workers[0], branches, noNames)...)
 	return wrappers

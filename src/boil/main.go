@@ -40,7 +40,7 @@ func main() {
 	search := flag.Bool("search", false, "find minimal set of lines (not files) that satisfies tests")
 	minimizeMode := flag.Bool("minimize", false, "delete as much code as possible while the command keeps passing")
 	keep := flag.String("keep", "", "with --minimize: comma-separated files, directories or globs that must not change")
-	level := flag.String("level", minimize.LevelFunctions, "with --minimize: dead, functions, blocks or lines (safest to most aggressive)")
+	level := flag.String("level", minimize.LevelFunctions, "with --minimize: dead, switches, functions, blocks or lines (safest to most aggressive)")
 	limit := flag.Duration("time", 8*time.Minute, "with --minimize: stop after this long")
 	sameAs := flag.String("same-output-as", "", "with --minimize: the command must also print exactly what it prints at this commit")
 	cut := flag.String("cut", "", "after --minimize: delete these names or files, their uses, and what only they needed (comma-separated)")
