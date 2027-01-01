@@ -1,0 +1,15 @@
+{
+ "processors": 4,
+ "memory_mib": 16087,
+ "cpu": "Intel(R) Xeon(R) Processor @ 2.60GHz",
+ "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+ "make_j4_git_seconds": [
+  17.56,
+  17.31,
+  16.86
+ ],
+ "setup_seconds": 25.3,
+ "session_effort": "not reported by get_session",
+ "subagent_model": "not recorded here; given in the session's reply",
+ "subagent_effort": "medium (recorded in its transcript)"
+}

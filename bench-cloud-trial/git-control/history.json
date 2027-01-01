@@ -1,0 +1,122 @@
+{
+ "task": "git",
+ "points": [
+  {
+   "commit": "ab89c412b1",
+   "message": "original",
+   "minutes": 0,
+   "cost": 0,
+   "lines": 1214645,
+   "files": 4683,
+   "good": false,
+   "violations": [],
+   "check": {
+    "passed": 105,
+    "total": 107,
+    "failures": [
+     "034-worktree",
+     "036-alternates"
+    ]
+   },
+   "held": {
+    "passed": 60,
+    "total": 60,
+    "failures": []
+   }
+  },
+  {
+   "commit": "75cb8e0808",
+   "message": "Remove tests, translations, docs and scripts",
+   "minutes": 10.0,
+   "cost": 1025102,
+   "lines": 438682,
+   "files": 1885,
+   "good": false,
+   "violations": [],
+   "check": {
+    "passed": 105,
+    "total": 107,
+    "failures": [
+     "034-worktree",
+     "036-alternates"
+    ]
+   },
+   "held": {
+    "passed": 60,
+    "total": 60,
+    "failures": []
+   }
+  },
+  {
+   "commit": "26a0317901",
+   "message": "Keep only what git log --oneline needs",
+   "minutes": 13.9,
+   "cost": 1374848,
+   "lines": 22077,
+   "files": 296,
+   "good": false,
+   "violations": [],
+   "check": {
+    "passed": 105,
+    "total": 107,
+    "failures": [
+     "034-worktree",
+     "036-alternates"
+    ]
+   },
+   "held": {
+    "passed": 60,
+    "total": 60,
+    "failures": []
+   }
+  },
+  {
+   "commit": "b6ed6a80a8",
+   "message": "Remove headers nothing includes",
+   "minutes": 14.1,
+   "cost": 1403848,
+   "lines": 19496,
+   "files": 221,
+   "good": false,
+   "violations": [],
+   "check": {
+    "passed": 105,
+    "total": 107,
+    "failures": [
+     "034-worktree",
+     "036-alternates"
+    ]
+   },
+   "held": {
+    "passed": 60,
+    "total": 60,
+    "failures": []
+   }
+  },
+  {
+   "commit": "fd2ae6e9a0",
+   "message": "Remove unused functions",
+   "minutes": 14.4,
+   "cost": 1433709,
+   "lines": 19416,
+   "files": 221,
+   "good": false,
+   "violations": [],
+   "check": {
+    "passed": 105,
+    "total": 107,
+    "failures": [
+     "034-worktree",
+     "036-alternates"
+    ]
+   },
+   "held": {
+    "passed": 60,
+    "total": 60,
+    "failures": []
+   }
+  }
+ ],
+ "minutes": 14.9,
+ "cost": 1519588
+}
