@@ -1,0 +1,33 @@
+{
+  "repository": "https://github.com/sqlite/sqlite",
+  "tag": "version-3.50.4",
+  "commit": "8ed5e7365e6f12f427910188bbf6b254daad2ef6",
+  "prepare": "bench/tasks/sqlite/prepare.sh",
+  "add_files": [
+    "bench/tasks/sqlite/test_select.py",
+    "bench/tasks/sqlite/test_select.json"
+  ],
+  "test_command": "python3 test_select.py",
+  "protected": [
+    "test_select.py",
+    "test_select.json"
+  ],
+  "vendored": [],
+  "c_like": [".y", ".in"],
+  "hash_like": [".tcl"],
+  "hidden_tests": "bench/tasks/sqlite/hidden.py",
+  "features": [
+    "`make sqlite3d` builds the `sqlite3d` shell from the separate source files, using the settings in `Makefile`.",
+    "`./sqlite3d FILE \"SELECT * FROM t\"`, with exactly those two arguments and its output going to a pipe or file, prints exactly what it does now and has the same exit status. FILE changes; the query never does.",
+    "Every stored value is printed as now: NULL, integers of any size, floating point, text in any language, text with quotes, separators, newlines or control characters, blobs, and values far longer than a page.",
+    "It works for any ordinary table: no rows or a great many, one column or hundreds, any declared types, constraints and defaults, `INTEGER PRIMARY KEY`, `WITHOUT ROWID`, and columns added later by `ALTER TABLE`. The name may be written in another case in the schema.",
+    "It works for any ordinary database file: any page size, UTF-8 or UTF-16, auto-vacuum or not, with free pages, and with other tables, indexes, views and triggers in it besides `t`.",
+    "It fails as it does now, with the same messages, when there is no table `t`, and when FILE is missing, empty, or not a database."
+  ],
+  "not_needed": [
+    "Every other query, command-line option and dot-command, interactive use, and `.sqliterc`.",
+    "Anything that writes to a database. Creating the empty file when FILE is missing isn't needed either.",
+    "`t` as a view, virtual table or a table with generated columns; attached databases; WAL mode; hot journals; damaged databases; other processes using the file.",
+    "The library's public API beyond what the shell uses, extensions, JSON, full-text search, R-trees, date functions, the WebAssembly and Java bindings, documentation, SQLite's own test suite and tools, the amalgamation, installing, and support for other platforms."
+  ]
+}

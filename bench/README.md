@@ -56,10 +56,10 @@ commands that mention a path inside this repo (it assumes a checkout named `boil
 | `bash` | non-interactive scripts | 675,471 | 92 | yes |
 | `jq` | `jq .` | 69,026 | 350 | yes |
 | `git` | `git log --oneline` | 1,214,645 | 47 | not before [its comparison](results-git.md) |
+| `sqlite` | `sqlite3d FILE "SELECT * FROM t"` | 921,112 | 151 | **no** |
 
 A comparison only says something fair about boil on a held-out task. Don't run boil
-on one until boil is finished, and update the table once that has happened. None is
-left now: a changed boil needs a new task.
+on one until boil is finished, and update the table once that has happened.
 
 ## Adding a task
 
@@ -70,7 +70,8 @@ the original and submitted directories and prints
 `{"passed": n, "total": n, "failures": []}`.
 
 `prepare` is an optional script that edits the original first, and `add_files` puts
-extra files, such as tests, into the workspace. See `tasks/bash.json`.
+extra files, such as tests, into the workspace. `c_like` and `hash_like` list extra
+extensions whose comments the line count should skip. See `tasks/bash.json`.
 
 Don't use `make test` as the test command if the project has a `test/` folder:
 with the Makefile deleted, make finds the folder, does nothing and succeeds.

@@ -49,8 +49,8 @@ def git(directory, *args):
     subprocess.run(["git", *args], cwd=directory, check=True, stdout=subprocess.DEVNULL)
 
 
-def count_code_lines(path):
-    """Lines that are neither blank nor only a comment."""
+def count_code_lines(path, c_like=(), hash_like=()):
+    """Lines that are neither blank nor only a comment. c_like and hash_like are extra extensions."""
     name, ext = os.path.basename(path), os.path.splitext(path)[1]
     if os.path.islink(path) or (ext in NOT_CODE and name not in HASH_NAMES):
         return 0
@@ -64,9 +64,9 @@ def count_code_lines(path):
         found = match.group(0)
         return "\n" * found.count("\n") if found[0] in "/#" else found
 
-    if ext in C_LIKE:
+    if ext in C_LIKE or ext in c_like:
         text = C_COMMENTS.sub(drop_comment, text)
-    elif ext in HASH_LIKE or name in HASH_NAMES:
+    elif ext in HASH_LIKE or ext in hash_like or name in HASH_NAMES:
         text = HASH_COMMENTS.sub(drop_comment, text)
     return sum(1 for line in text.split("\n") if line.strip())
 
@@ -79,7 +79,8 @@ def measure(directory, task):
             continue
         prefix = "vendored_" if any(fnmatch.fnmatch(path, p) for p in task["vendored"]) else ""
         result[prefix + "files"] += 1
-        result[prefix + "lines"] += count_code_lines(os.path.join(directory, path))
+        result[prefix + "lines"] += count_code_lines(
+            os.path.join(directory, path), task.get("c_like", ()), task.get("hash_like", ()))
     return result
 
 
