@@ -11,7 +11,6 @@ import (
 	"runtime"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -140,7 +139,6 @@ func Cut(names []string, limit time.Duration) error {
 	}
 	started := time.Now()
 	m.deadline = started.Add(limit)
-	m.quick = true
 	step := func(format string, args ...any) {
 		fmt.Printf("%4.0fs  %s\n", time.Since(started).Seconds(), fmt.Sprintf(format, args...))
 	}
@@ -356,8 +354,6 @@ func (m *minimizer) saveOnSignal() func() {
 	return func() { signal.Stop(signals); close(signals) }
 }
 
-var errorPlaceRe = regexp.MustCompile(`(?m)^([^\s:]+):(\d+):\d+: (?:fatal )?error:.*`)
-
 // blame works out which requested names the errors come from: those whose
 // deletion took away something that an error names, or that changed the function
 // an error is in.
@@ -374,30 +370,8 @@ func (m *minimizer) blame(w *worker, c candidate, output string) map[string]bool
 			accuse(sp)
 		}
 	}
-	index := map[string][]int{}
-	for _, match := range errorPlaceRe.FindAllStringSubmatch(output, -1) {
-		path := filepath.Clean(match[1])
-		f := m.files[path]
-		if f == nil || len(f.units) == 0 {
-			continue
-		}
-		if index[path] == nil {
-			index[path] = m.liveIn(w.state, path)
-		}
-		line, _ := strconv.Atoi(match[2])
-		if line < 1 || line > len(index[path]) {
-			continue
-		}
-		at := index[path][line-1]
-		for _, u := range f.units {
-			if u.start <= at && at < u.end {
-				for _, sp := range c.spans {
-					if sp.path == path && sp.start < u.end && u.start < sp.end {
-						accuse(sp)
-					}
-				}
-			}
-		}
+	for i := range m.nearErrors(w.state, output, c.spans) {
+		accuse(c.spans[i])
 	}
 	return guilty
 }

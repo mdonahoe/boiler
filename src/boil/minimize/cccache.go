@@ -316,6 +316,15 @@ func compileCached(cache, compiler string, flags []string, source, output string
 	}
 	var messages bytes.Buffer
 	cmd := exec.Command(compiler, compile...)
+	if os.Getenv(exactEnv) == "" {
+		// The source is preprocessed already, so don't do that again.
+		language := "cpp-output"
+		if filepath.Ext(source) != ".c" {
+			language = "c++-cpp-output"
+		}
+		cmd = exec.Command(compiler, append(append([]string{}, flags...), "-x", language, "-c", "-", "-o", output)...)
+		cmd.Stdin = bytes.NewReader(text.Bytes())
+	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, &messages
 	err := cmd.Run()
 	os.Stderr.Write(messages.Bytes())

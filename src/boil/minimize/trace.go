@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -449,27 +450,157 @@ func (m *minimizer) unexecuted() (blocks, functions []span) {
 	})
 	knownLines, ranLines := m.lineSets(root, known), m.lineSets(root, ran)
 	for path, lines := range knownLines {
+		f := m.files[path]
+		status := func(from, to int) (known, run bool) {
+			for i := from; i < to; i++ {
+				known = known || lines[i]
+				run = run || ranLines[path][i]
+			}
+			return known, run
+		}
 		var visit func(units []*unit, top bool)
 		visit = func(units []*unit, top bool) {
-			for _, u := range units {
-				isKnown, isRun := false, false
-				for i := u.start; i < u.end; i++ {
-					isKnown = isKnown || lines[i]
-					isRun = isRun || ranLines[path][i]
-				}
+			for n, u := range units {
+				isKnown, isRun := status(u.start, u.end)
 				switch {
+				case !isRun && isKnown && top:
+					functions = append(functions, m.unitSpan(path, u))
+				case !isRun && isKnown:
+					blocks = append(blocks, m.unitSpan(path, u))
+				case isRun && !top:
+					branch := m.branchAt(path, u)
+					if branch == nil {
+						visit(u.children, false)
+						continue
+					}
+					bodyKnown, bodyRun := status(branch.body, u.end)
+					elseNext := n+1 < len(units) && elseRe.MatchString(strings.TrimLeft(m.firstCode(path, units[n+1]), "} "))
+					if bodyKnown && !bodyRun && branch.pure && !elseNext {
+						blocks = append(blocks, m.unitSpan(path, u))
+					} else if branch.braces {
+						visit(u.children, false)
+					}
 				case isRun:
 					visit(u.children, false)
-				case isKnown && top:
-					functions = append(functions, m.unitSpan(path, u))
-				case isKnown:
-					blocks = append(blocks, m.unitSpan(path, u))
 				}
 			}
 		}
-		visit(m.files[path].units, true)
+		visit(f.units, true)
 	}
+	blocks = m.withoutNeededLabels(blocks)
 	return blocks, functions
+}
+
+// branch describes an if, else, for, while or switch statement.
+type branch struct {
+	body   int  // the first line after the condition
+	braces bool // whether the body is in braces
+	pure   bool // whether the condition can go without changing anything else
+}
+
+var branchRe = regexp.MustCompile(`^(?:\}\s*)?(else\s+if|if|else|for|while|switch|do)\b`)
+var sideEffectRe = regexp.MustCompile(`\w\s*\(|[^=!<>]=[^=]|\+\+|--`)
+
+func (m *minimizer) firstCode(path string, u *unit) string {
+	for i := u.start; i < u.end; i++ {
+		if code := m.files[path].infos[i].code; code != "" && m.alive(path, i) {
+			return code
+		}
+	}
+	return ""
+}
+
+// branchAt returns nil if u is some other kind of statement.
+func (m *minimizer) branchAt(path string, u *unit) *branch {
+	f := m.files[path]
+	match := branchRe.FindStringSubmatch(m.firstCode(path, u))
+	if match == nil {
+		return nil
+	}
+	b := &branch{body: u.end}
+	// The condition runs until its brackets are closed.
+	condition, depth, opened := "", 0, match[1] == "else" || match[1] == "do"
+	for i := u.start; i < u.end; i++ {
+		if !m.alive(path, i) || f.infos[i].directive {
+			continue
+		}
+		code := f.infos[i].code
+		condition += " " + code
+		for _, ch := range code {
+			if ch == '(' {
+				depth++
+				opened = true
+			} else if ch == ')' {
+				depth--
+			}
+		}
+		if opened && depth <= 0 && code != "" {
+			b.body = i + 1
+			break
+		}
+	}
+	b.braces = strings.HasSuffix(condition, "{")
+	for i := b.body; i < u.end && !b.braces; i++ {
+		if code := f.infos[i].code; code != "" && m.alive(path, i) {
+			b.braces = strings.HasPrefix(code, "{")
+			break
+		}
+	}
+	if at := strings.Index(condition, "("); at >= 0 && strings.HasSuffix(match[1], "if") {
+		b.pure = !sideEffectRe.MatchString(condition[at+1:])
+	}
+	return b
+}
+
+var labelRe = regexp.MustCompile(`^(\w+)\s*:(?:[^:]|$)`)
+var gotoRe = regexp.MustCompile(`\bgoto\s+(\w+)`)
+
+// withoutNeededLabels leaves out the spans with a label that a remaining goto
+// jumps to.
+func (m *minimizer) withoutNeededLabels(spans []span) []span {
+	for {
+		next, _ := m.apply(m.current, candidate{spans: spans})
+		targets := map[string]map[int]map[string]bool{} // by file and function
+		unitAt := func(path string, i int) int {
+			units := m.files[path].units
+			n := sort.Search(len(units), func(n int) bool { return units[n].end > i })
+			return n
+		}
+		var kept []span
+		for _, sp := range spans {
+			f := m.files[sp.path]
+			if targets[sp.path] == nil {
+				targets[sp.path] = map[int]map[string]bool{}
+				dead := next.dead[sp.path]
+				for i, info := range f.infos {
+					if dead != nil && dead[i] {
+						continue
+					}
+					for _, match := range gotoRe.FindAllStringSubmatch(info.code, -1) {
+						at := unitAt(sp.path, i)
+						if targets[sp.path][at] == nil {
+							targets[sp.path][at] = map[string]bool{}
+						}
+						targets[sp.path][at][match[1]] = true
+					}
+				}
+			}
+			needed := targets[sp.path][unitAt(sp.path, sp.start)]
+			keep := false
+			for i := sp.start; i < sp.end && len(needed) > 0; i++ {
+				if match := labelRe.FindStringSubmatch(f.infos[i].code); match != nil && needed[match[1]] {
+					keep = true
+				}
+			}
+			if !keep {
+				kept = append(kept, sp)
+			}
+		}
+		if len(kept) == len(spans) {
+			return spans
+		}
+		spans = kept
+	}
 }
 
 // switches returns the #define lines that decide which code is compiled, with

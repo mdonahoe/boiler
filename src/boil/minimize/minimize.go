@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -106,9 +107,9 @@ type minimizer struct {
 	reverted  int
 	runErr    error
 	started   time.Time
+	leftovers []span          // not worth splitting up until the end of a pass
 	learned   map[string]bool // names that looked unused but turned out to be needed
 	scratch   []string        // directories to remove if interrupted
-	quick     bool            // give up on a group rather than split it
 }
 
 // Run minimizes the git repository containing the current directory, in place.
@@ -346,7 +347,7 @@ func (m *minimizer) load() error {
 					} else if strings.HasPrefix(text, "#") {
 						text = ""
 					}
-					if text != "" {
+					if text != "" && !isDoc(path) {
 						f.weight[i] = 1
 					}
 				}
@@ -1114,9 +1115,13 @@ func (m *minimizer) minimize(unread []span) error {
 
 		// The cheapest large deletions come first, so that there is less to build.
 		m.dropDead(workers)
-		m.dropUnlinked(workers)
+		if m.opts.Level == LevelDead {
+			m.dropUnlinked(workers)
+		} else {
+			m.dropUnexecuted(workers)
+		}
 		m.confirm() // so that this much is safe
-		m.dropUncompiled(workers)
+		wrappers := m.dropUncompiled(workers)
 		m.dropDead(workers)
 		if unused := m.unusedFiles(); len(unused) > 0 {
 			m.drain(workers, []candidate{{spans: unused}})
@@ -1128,11 +1133,10 @@ func (m *minimizer) minimize(unread []span) error {
 				kept := m.accepted
 				m.drain(workers, found)
 				if m.accepted > kept {
-					m.dropUncompiled(workers)
+					wrappers = append(wrappers, m.dropUncompiled(workers)...)
 					m.dropDead(workers)
 				}
 			}
-			m.dropUnexecuted(workers)
 			var queue []candidate
 			byName := map[string][]span{}
 			for _, path := range m.paths {
@@ -1163,6 +1167,13 @@ func (m *minimizer) minimize(unread []span) error {
 			m.drain(workers, queue)
 			m.dropDead(workers)
 		}
+		// Last, as this saves few lines: the #if lines around code that is always used.
+		m.leftovers = append(m.leftovers, m.tryLearning(workers[0], wrappers, noNames)...)
+		if len(m.leftovers) > 0 {
+			m.drain(workers, []candidate{{spans: m.leftovers}})
+			m.leftovers = nil
+		}
+		m.confirm()
 		if m.accepted-m.reverted == before {
 			break
 		}
@@ -1254,8 +1265,12 @@ func (m *minimizer) tryLearning(w *worker, spans []span, namesOf func(span) map[
 		for _, match := range errorFileRe.FindAllStringSubmatch(output, -1) {
 			badFiles[filepath.Clean(match[1])] = true
 		}
-		var byName, byFile []span
-		for _, sp := range spans {
+		blamed := m.nearErrors(w.state, output, spans)
+		var byName, byPlace, byFile []span
+		for i, sp := range spans {
+			if !blamed[i] {
+				byPlace = append(byPlace, sp)
+			}
 			if !overlaps(namesOf(sp), needed) && !m.declares(sp, needed) {
 				byName = append(byName, sp)
 			}
@@ -1265,6 +1280,8 @@ func (m *minimizer) tryLearning(w *worker, spans []span, namesOf func(span) map[
 		}
 		if len(byName) < len(spans) {
 			spans = m.withoutUses(spans, byName)
+		} else if len(byPlace) < len(spans) {
+			spans = byPlace
 		} else if len(byFile) < len(spans) {
 			spans = byFile
 		} else {
@@ -1272,6 +1289,54 @@ func (m *minimizer) tryLearning(w *worker, spans []span, namesOf func(span) map[
 		}
 	}
 	return spans
+}
+
+var errorPlaceRe = regexp.MustCompile(`(?m)^([^\s:]+):(\d+):\d+: (?:fatal )?error:`)
+
+// nearErrors returns which of spans, by index, most likely caused the errors:
+// those that touch the code around an error, or failing that, those in the same
+// function.
+func (m *minimizer) nearErrors(s *state, output string, spans []span) map[int]bool {
+	byPath := map[string][]int{}
+	for i, sp := range spans {
+		byPath[sp.path] = append(byPath[sp.path], i)
+	}
+	live := map[string][]int{}
+	guilty := map[int]bool{}
+	for _, match := range errorPlaceRe.FindAllStringSubmatch(output, -1) {
+		path := filepath.Clean(match[1])
+		f := m.files[path]
+		if f == nil || len(byPath[path]) == 0 {
+			continue
+		}
+		if live[path] == nil {
+			live[path] = m.liveIn(s, path)
+		}
+		index := live[path]
+		line, _ := strconv.Atoi(match[2])
+		if line < 1 || line > len(index) {
+			continue
+		}
+		at := index[line-1]
+		touch := func(from, to int) (found bool) {
+			for _, i := range byPath[path] {
+				if spans[i].start < to && from < spans[i].end {
+					guilty[i] = true
+					found = true
+				}
+			}
+			return found
+		}
+		if touch(index[max(0, line-3)], index[min(len(index)-1, line+1)]+1) {
+			continue
+		}
+		for _, u := range f.units {
+			if u.start <= at && at < u.end {
+				touch(u.start, u.end)
+			}
+		}
+	}
+	return guilty
 }
 
 // withoutUses returns the spans in kept, minus any that define something used by
@@ -1374,18 +1439,16 @@ func (m *minimizer) dropUnread(workers []*worker, unread []span) {
 	}
 }
 
-// dropUncompiled deletes the branches of #if that this build doesn't use.
-func (m *minimizer) dropUncompiled(workers []*worker) {
+// dropUncompiled deletes the branches of #if that this build doesn't use. It
+// returns the #if lines around the branches that it always uses.
+func (m *minimizer) dropUncompiled(workers []*worker) []span {
 	if m.expired() || m.runErr != nil {
-		return
+		return nil
 	}
 	branches, wrappers := m.uncompiled()
 	m.note("found %d branches that aren't compiled", len(branches))
-	for _, spans := range [][]span{branches, wrappers} {
-		if left := m.tryLearning(workers[0], spans, noNames); len(left) > 0 {
-			m.drain(workers, []candidate{{spans: left}})
-		}
-	}
+	m.leftovers = append(m.leftovers, m.tryLearning(workers[0], branches, noNames)...)
+	return wrappers
 }
 
 // dropUnexecuted deletes code that the command compiles but never runs.
@@ -1393,16 +1456,47 @@ func (m *minimizer) dropUnexecuted(workers []*worker) {
 	if m.expired() || m.runErr != nil {
 		return
 	}
-	blocks, functions := m.unexecuted()
-	m.note("found %d blocks and %d functions that never run", len(blocks), len(functions))
-	if m.opts.Level != LevelFunctions && len(blocks) > 0 {
-		if left := m.tryLearning(workers[0], blocks, noNames); len(left) > 0 {
-			m.drain(workers, []candidate{{spans: left}})
+	_, functions := m.unexecuted()
+	m.note("found %d functions that never run", len(functions))
+	// Empty them rather than delete them: something may still mention them.
+	// What only they used then goes too.
+	var bodies []span
+	for _, sp := range functions {
+		if body, ok := m.body(sp); ok {
+			bodies = append(bodies, body)
 		}
-		m.dropDead(workers)
 	}
-	m.tryLearning(workers[0], functions, m.definedIn)
+	m.leftovers = append(m.leftovers, m.tryLearning(workers[0], bodies, noNames)...)
 	m.dropDead(workers)
+	m.confirm()
+	if m.opts.Level == LevelFunctions || m.expired() {
+		m.dropUnlinked(workers)
+		return
+	}
+	blocks, _ := m.unexecuted()
+	m.note("found %d blocks that never run", len(blocks))
+	m.leftovers = append(m.leftovers, m.tryLearning(workers[0], blocks, noNames)...)
+	m.dropDead(workers)
+	m.dropUnlinked(workers)
+}
+
+// body returns what is between the braces of a function.
+func (m *minimizer) body(sp span) (span, bool) {
+	f := m.files[sp.path]
+	if !isDefinition(f.infos[sp.start:sp.end]) {
+		return span{}, false
+	}
+	last := sp.end - 1
+	for last > sp.start && f.infos[last].code == "" {
+		last--
+	}
+	for i := sp.start; i < last; i++ {
+		if code := f.infos[i].code; !f.infos[i].directive && strings.Contains(code, "{") {
+			ok := strings.HasSuffix(code, "{") && f.infos[last].code == "}" && i+1 < last
+			return span{path: sp.path, start: i + 1, end: last}, ok
+		}
+	}
+	return span{}, false
 }
 
 // dropUnlinked deletes functions and tables that the linker leaves out of every
@@ -1416,10 +1510,7 @@ func (m *minimizer) dropUnlinked(workers []*worker) {
 	if len(spans) == 0 {
 		return
 	}
-	left := m.tryLearning(workers[0], spans, m.definedIn)
-	if len(left) > 0 && !m.quick {
-		m.drain(workers, []candidate{{spans: left}})
-	}
+	m.leftovers = append(m.leftovers, m.tryLearning(workers[0], spans, m.definedIn)...)
 	m.dropDead(workers)
 }
 
@@ -1466,10 +1557,13 @@ func (m *minimizer) dropDead(workers []*worker) {
 			if len(m.deadUnits(m.learned)) < len(spans) {
 				continue
 			}
-			if m.quick {
-				return
+			for _, sp := range spans {
+				for name := range m.definedIn(sp) {
+					m.learned[name] = true
+				}
 			}
-			m.drain(workers, []candidate{{spans: spans}})
+			m.leftovers = append(m.leftovers, spans...)
+			return
 		}
 		if m.accepted-m.reverted == before {
 			return

@@ -197,7 +197,7 @@ func segmentBraces(lines []string, infos []lineInfo, from, to int, top bool) []*
 			continue
 		}
 		depth += info.net
-		if top && strings.HasPrefix(lines[i], "}") {
+		if top && strings.HasPrefix(lines[i], "}") && !indentedNext(lines, infos, i+1, to) {
 			// Recover from brackets left unbalanced by #if branches. The line may
 			// open a new one, as in "} table[] = {".
 			depth = info.net - info.low
@@ -253,6 +253,17 @@ func segmentIndent(lines []string, from, to int) []*unit {
 
 var defineRe = regexp.MustCompile(`^#\s*define\s+([A-Za-z_]\w*)`)
 
+// indentedNext reports whether the next code from line i on is indented, so that
+// a brace at the start of the line before doesn't end the function.
+func indentedNext(lines []string, infos []lineInfo, i, to int) bool {
+	for ; i < to; i++ {
+		if infos[i].code != "" && !infos[i].directive {
+			return lines[i][0] == ' ' || lines[i][0] == '\t'
+		}
+	}
+	return false
+}
+
 // opensNext reports whether the next code from line i on is an opening brace.
 func opensNext(infos []lineInfo, i, to int) bool {
 	for ; i < to; i++ {
@@ -301,7 +312,7 @@ func definedNames(infos []lineInfo) []string {
 		names = append(names, m[1])
 	}
 	if enumRe.MatchString(code) {
-		if open, end := strings.Index(code, "{"), strings.LastIndex(code, "}"); open >= 0 && end > open {
+		if open, end := strings.Index(code, "{"), strings.LastIndex(code, "}"); open >= 0 && end > open && !strings.Contains(code[:open], "(") {
 			for _, item := range strings.Split(code[open+1:end], ",") {
 				if w := wordRe.FindString(item); w != "" {
 					names = append(names, w)
@@ -380,7 +391,8 @@ func skipLeadingMacro(decl string) string {
 			depth--
 		}
 		if depth == 0 {
-			if rest := decl[i+1:]; declaratorRe.MatchString(rest) {
+			rest := skipLeadingMacro(decl[i+1:])
+			if rest != decl[i+1:] || declaratorRe.MatchString(rest) {
 				return rest
 			}
 			break

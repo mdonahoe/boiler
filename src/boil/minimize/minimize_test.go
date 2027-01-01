@@ -42,6 +42,37 @@ func TestSegmentNames(t *testing.T) {
 	}
 }
 
+func TestNamesInLargeProjects(t *testing.T) {
+	cases := map[string][]string{
+		"static inline PRINTF(1) OTHER(2)\nconst char *_(const char *msg)\n{\n\treturn msg;\n}\n": {"_"},
+		"static enum color pick(int x)\n{\n\treturn x;\n}\n":                                      {"pick"},
+		"enum color { RED, BLUE };\n":                                                             {"color", "RED", "BLUE"},
+		"#define _GNU_SOURCE 1\n":                                                                 nil,
+		"DEFINE_LIST(things, { 1, 2 });\n":                                                        nil,
+	}
+	for code, want := range cases {
+		got := names(t, code)
+		if want == nil && len(got) == 0 {
+			continue
+		}
+		if len(got) != 1 || want == nil || len(got[0]) < len(want) || !reflect.DeepEqual(got[0][:len(want)], want) {
+			t.Errorf("%q: got %v, want %v", code, got, want)
+		}
+	}
+	// A macro call without a semicolon is no part of the function after it.
+	if got := names(t, "static PATH_FUNC(one, \"x\")\nstatic void two(void)\n{\n}\n"); !reflect.DeepEqual(got, [][]string{{"two"}}) {
+		t.Errorf("got %v, want only two", got)
+	}
+	// A brace at the start of a line doesn't always end the function.
+	if got := names(t, "int f(int x)\n{\n\tif (x) {\n\t\tx = 1;\n}\n\treturn x;\n}\nint g;\n"); !reflect.DeepEqual(got, [][]string{{"f"}, {"g"}}) {
+		t.Errorf("got %v, want f and g", got)
+	}
+	// Neither is a table that starts on the line that closes its type.
+	if got := names(t, "static struct {\n\tint a;\n} table[] = {\n\t{ 1 },\n\t{ 2 },\n};\n"); len(got) != 1 {
+		t.Errorf("got %v, want 1 unit", got)
+	}
+}
+
 func TestSegmentElseBranch(t *testing.T) {
 	code := "void f() {\n  if (a) {\n    b();\n  } else {\n    c();\n  }\n}\n"
 	units := segment("x.c", strings.SplitAfter(code, "\n"))
