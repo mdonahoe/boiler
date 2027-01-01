@@ -65,7 +65,7 @@ func TestParseCompile(t *testing.T) {
 		!reflect.DeepEqual(plan.flags, []string{"-DX", "-I", "inc"}) {
 		t.Errorf("unexpected plan: %+v %v", plan, ok)
 	}
-	for _, args := range []string{"-E a.c", "-c a.c b.c", "a.o -o app", "-MD -c a.c"} {
+	for _, args := range []string{"-E a.c", "-c a.c b.c", "a.o -o app", "-MM -c a.c"} {
 		if _, ok := parseCompile(strings.Fields(args)); ok {
 			t.Errorf("%q should go to the real compiler", args)
 		}
