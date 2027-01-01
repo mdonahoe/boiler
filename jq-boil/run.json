@@ -1,0 +1,59 @@
+{
+ "project": "jq",
+ "arm": "boil",
+ "source": "https://github.com/jqlang/jq",
+ "version": "jq-1.8.1",
+ "replies": 32,
+ "tokens": {
+  "output": 64552,
+  "cache_write": 199177,
+  "cache_read": 5845303,
+  "input": 64
+ },
+ "cost_in_input_tokens": 1156326,
+ "scored": false,
+ "commits": [
+  {
+   "minutes": 2.16,
+   "lines": 21516,
+   "files": 49,
+   "message": "dead"
+  },
+  {
+   "minutes": 10.26,
+   "lines": 6179,
+   "files": 20,
+   "message": "cut filters, refcounts, options"
+  },
+  {
+   "minutes": 11.47,
+   "lines": 2501,
+   "files": 20,
+   "message": "delete code that never runs"
+  },
+  {
+   "minutes": 13.02,
+   "lines": 4565,
+   "files": 20,
+   "message": "restore object growth, newline escapes, error paths and exponent limits"
+  },
+  {
+   "minutes": 13.81,
+   "lines": 2396,
+   "files": 20,
+   "message": "delete code that never runs, checked with extra cases"
+  },
+  {
+   "minutes": 14.27,
+   "lines": 2394,
+   "files": 20,
+   "message": "small cut"
+  },
+  {
+   "minutes": 14.39,
+   "lines": 2374,
+   "files": 20,
+   "message": "drop unused includes"
+  }
+ ]
+}

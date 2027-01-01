@@ -1,0 +1,89 @@
+{
+ "project": "bash",
+ "arm": "boil",
+ "source": "example_repos/bash/before",
+ "version": null,
+ "replies": 36,
+ "tokens": {
+  "output": 21719,
+  "cache_write": 92094,
+  "cache_read": 3939057,
+  "input": 72
+ },
+ "cost_in_input_tokens": 617690,
+ "scored": false,
+ "commits": [
+  {
+   "minutes": 2.1,
+   "lines": 123349,
+   "files": 348,
+   "message": "dead"
+  },
+  {
+   "minutes": 4.67,
+   "lines": 82728,
+   "files": 314,
+   "message": "blocks1"
+  },
+  {
+   "minutes": 7.5,
+   "lines": 63376,
+   "files": 240,
+   "message": "features off, drop readline, malloc, unneeded builtins"
+  },
+  {
+   "minutes": 9.27,
+   "lines": 59480,
+   "files": 222,
+   "message": "blocks2"
+  },
+  {
+   "minutes": 9.9,
+   "lines": 59387,
+   "files": 222,
+   "message": "drop dynamic variables"
+  },
+  {
+   "minutes": 11.98,
+   "lines": 52979,
+   "files": 213,
+   "message": "blocks3"
+  },
+  {
+   "minutes": 12.37,
+   "lines": 52439,
+   "files": 213,
+   "message": "makefiles"
+  },
+  {
+   "minutes": 12.8,
+   "lines": 51727,
+   "files": 213,
+   "message": "blocks4"
+  },
+  {
+   "minutes": 12.82,
+   "lines": 51187,
+   "files": 213,
+   "message": "Merge ../tools/a"
+  },
+  {
+   "minutes": 13.85,
+   "lines": 51132,
+   "files": 213,
+   "message": "blocks5"
+  },
+  {
+   "minutes": 14.23,
+   "lines": 45603,
+   "files": 213,
+   "message": "ifdefs"
+  },
+  {
+   "minutes": 14.48,
+   "lines": 45526,
+   "files": 213,
+   "message": "ifdefs2"
+  }
+ ]
+}

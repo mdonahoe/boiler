@@ -1,0 +1,53 @@
+{
+ "project": "tree-sitter",
+ "arm": "control",
+ "source": "example_repos/tree-sitter/before",
+ "version": null,
+ "replies": 33,
+ "tokens": {
+  "output": 44326,
+  "cache_write": 152032,
+  "cache_read": 4138876,
+  "input": 66
+ },
+ "cost_in_input_tokens": 825624,
+ "scored": false,
+ "commits": [
+  {
+   "minutes": 3.18,
+   "lines": 11894,
+   "files": 42,
+   "message": "Keep only the library and tree_print"
+  },
+  {
+   "minutes": 3.72,
+   "lines": 11894,
+   "files": 42,
+   "message": "Fix include paths"
+  },
+  {
+   "minutes": 9.17,
+   "lines": 8036,
+   "files": 42,
+   "message": "Remove unused code"
+  },
+  {
+   "minutes": 10.72,
+   "lines": 7670,
+   "files": 42,
+   "message": "Reduce further"
+  },
+  {
+   "minutes": 10.95,
+   "lines": 7504,
+   "files": 42,
+   "message": "Reduce further"
+  },
+  {
+   "minutes": 12.22,
+   "lines": 7225,
+   "files": 37,
+   "message": "Reduce further"
+  }
+ ]
+}

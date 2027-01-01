@@ -1,0 +1,41 @@
+{
+ "project": "bash",
+ "arm": "control",
+ "source": "example_repos/bash/before",
+ "version": null,
+ "replies": 30,
+ "tokens": {
+  "output": 58162,
+  "cache_write": 148361,
+  "cache_read": 4236137,
+  "input": 60
+ },
+ "cost_in_input_tokens": 899935,
+ "scored": false,
+ "commits": [
+  {
+   "minutes": 2.93,
+   "lines": 220586,
+   "files": 564,
+   "message": "Drop docs, tests, translations"
+  },
+  {
+   "minutes": 13.48,
+   "lines": 35881,
+   "files": 206,
+   "message": "Reduce to the non-interactive core"
+  },
+  {
+   "minutes": 14.0,
+   "lines": 34161,
+   "files": 206,
+   "message": "Drop unused functions"
+  },
+  {
+   "minutes": 14.45,
+   "lines": 32878,
+   "files": 175,
+   "message": "Drop unused macros, prototypes and empty sources"
+  }
+ ]
+}

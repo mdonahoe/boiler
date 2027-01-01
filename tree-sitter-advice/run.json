@@ -1,0 +1,65 @@
+{
+ "project": "tree-sitter",
+ "arm": "advice",
+ "source": "example_repos/tree-sitter/before",
+ "version": null,
+ "replies": 30,
+ "tokens": {
+  "output": 38736,
+  "cache_write": 103528,
+  "cache_read": 3612697,
+  "input": 60
+ },
+ "cost_in_input_tokens": 684420,
+ "scored": false,
+ "commits": [
+  {
+   "minutes": 1.6,
+   "lines": 14300,
+   "files": 44,
+   "message": "Keep only what the build reads"
+  },
+  {
+   "minutes": 6.74,
+   "lines": 11024,
+   "files": 44,
+   "message": "Delete code that never runs"
+  },
+  {
+   "minutes": 11.34,
+   "lines": 8895,
+   "files": 44,
+   "message": "Cut wasm, unused platform code and headers"
+  },
+  {
+   "minutes": 12.32,
+   "lines": 7939,
+   "files": 44,
+   "message": "Remove unused declarations, macros and repeated includes"
+  },
+  {
+   "minutes": 13.34,
+   "lines": 7486,
+   "files": 44,
+   "message": "Remove empty branches, assertions, logging and cleanup"
+  },
+  {
+   "minutes": 13.8,
+   "lines": 7482,
+   "files": 40,
+   "message": "Drop empty headers"
+  },
+  {
+   "minutes": 14.42,
+   "lines": 7427,
+   "files": 40,
+   "message": "More trimming"
+  },
+  {
+   "minutes": 14.52,
+   "lines": 7407,
+   "files": 38,
+   "message": "Remove the wasm layer"
+  }
+ ]
+}

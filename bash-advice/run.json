@@ -1,0 +1,29 @@
+{
+ "project": "bash",
+ "arm": "advice",
+ "source": "example_repos/bash/before",
+ "version": null,
+ "replies": 49,
+ "tokens": {
+  "output": 60326,
+  "cache_write": 170986,
+  "cache_read": 7837791,
+  "input": 98
+ },
+ "cost_in_input_tokens": 1299240,
+ "scored": false,
+ "commits": [
+  {
+   "minutes": 12.04,
+   "lines": 28979,
+   "files": 173,
+   "message": "Reduce to script features"
+  },
+  {
+   "minutes": 13.89,
+   "lines": 28293,
+   "files": 172,
+   "message": "Prune unexecuted and unreferenced code"
+  }
+ ]
+}

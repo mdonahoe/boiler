@@ -1,0 +1,65 @@
+{
+ "project": "jq",
+ "arm": "control",
+ "source": "https://github.com/jqlang/jq",
+ "version": "jq-1.8.1",
+ "replies": 33,
+ "tokens": {
+  "output": 78984,
+  "cache_write": 250069,
+  "cache_read": 7552310,
+  "input": 66
+ },
+ "cost_in_input_tokens": 1462803,
+ "scored": false,
+ "commits": [
+  {
+   "minutes": 5.27,
+   "lines": 28415,
+   "files": 49,
+   "message": "Delete files the features do not use"
+  },
+  {
+   "minutes": 11.98,
+   "lines": 7321,
+   "files": 26,
+   "message": "Keep only jq . : drop the filter language"
+  },
+  {
+   "minutes": 13.77,
+   "lines": 6505,
+   "files": 26,
+   "message": "Reduce further"
+  },
+  {
+   "minutes": 13.98,
+   "lines": 5371,
+   "files": 25,
+   "message": "Use the C library's strtod for infinities; drop unused functions"
+  },
+  {
+   "minutes": 14.35,
+   "lines": 4605,
+   "files": 25,
+   "message": "Include stdlib.h for strtod; drop unused dtoa functions"
+  },
+  {
+   "minutes": 14.37,
+   "lines": 4601,
+   "files": 25,
+   "message": "Drop unused decNumber macros"
+  },
+  {
+   "minutes": 14.7,
+   "lines": 4506,
+   "files": 25,
+   "message": "Drop reference counting, asserts and explicit frees"
+  },
+  {
+   "minutes": 14.78,
+   "lines": 4501,
+   "files": 24,
+   "message": "Drop jv_private.h"
+  }
+ ]
+}

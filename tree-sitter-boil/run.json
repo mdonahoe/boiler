@@ -1,0 +1,77 @@
+{
+ "project": "tree-sitter",
+ "arm": "boil",
+ "source": "example_repos/tree-sitter/before",
+ "version": null,
+ "replies": 26,
+ "tokens": {
+  "output": 23998,
+  "cache_write": 146604,
+  "cache_read": 3778179,
+  "input": 52
+ },
+ "cost_in_input_tokens": 681115,
+ "scored": false,
+ "commits": [
+  {
+   "minutes": 1.95,
+   "lines": 9579,
+   "files": 38,
+   "message": "boil dead"
+  },
+  {
+   "minutes": 4.83,
+   "lines": 8063,
+   "files": 37,
+   "message": "boil blocks"
+  },
+  {
+   "minutes": 6.51,
+   "lines": 8052,
+   "files": 36,
+   "message": "boil blocks 2"
+  },
+  {
+   "minutes": 8.28,
+   "lines": 7317,
+   "files": 36,
+   "message": "cut names"
+  },
+  {
+   "minutes": 9.61,
+   "lines": 7200,
+   "files": 36,
+   "message": "cut more"
+  },
+  {
+   "minutes": 11.58,
+   "lines": 7444,
+   "files": 36,
+   "message": "restore generality"
+  },
+  {
+   "minutes": 13.3,
+   "lines": 7609,
+   "files": 36,
+   "message": "restore general query behaviour, valid order"
+  },
+  {
+   "minutes": 13.6,
+   "lines": 7516,
+   "files": 36,
+   "message": "trim Makefile"
+  },
+  {
+   "minutes": 14.26,
+   "lines": 7504,
+   "files": 34,
+   "message": "dead pass"
+  },
+  {
+   "minutes": 14.55,
+   "lines": 7518,
+   "files": 34,
+   "message": "restore stack version limits"
+  }
+ ]
+}

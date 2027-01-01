@@ -1,0 +1,35 @@
+{
+ "project": "git",
+ "arm": "control",
+ "source": "https://github.com/git/git",
+ "version": "v2.52.0",
+ "replies": 32,
+ "tokens": {
+  "output": 41044,
+  "cache_write": 116186,
+  "cache_read": 4110126,
+  "input": 64
+ },
+ "cost_in_input_tokens": 761529,
+ "scored": false,
+ "commits": [
+  {
+   "minutes": 12.46,
+   "lines": 27287,
+   "files": 507,
+   "message": "Keep only git log --oneline"
+  },
+  {
+   "minutes": 13.69,
+   "lines": 22953,
+   "files": 451,
+   "message": "Remove headers that are never included"
+  },
+  {
+   "minutes": 14.39,
+   "lines": 22928,
+   "files": 451,
+   "message": "Remove calls to functions that do nothing"
+  }
+ ]
+}

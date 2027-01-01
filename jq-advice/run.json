@@ -1,0 +1,53 @@
+{
+ "project": "jq",
+ "arm": "advice",
+ "source": "https://github.com/jqlang/jq",
+ "version": "jq-1.8.1",
+ "replies": 42,
+ "tokens": {
+  "output": 95881,
+  "cache_write": 268182,
+  "cache_read": 10558176,
+  "input": 84
+ },
+ "cost_in_input_tokens": 1870534,
+ "scored": false,
+ "commits": [
+  {
+   "minutes": 12.71,
+   "lines": 6986,
+   "files": 18,
+   "message": "Reduce jq to the identity filter"
+  },
+  {
+   "minutes": 13.98,
+   "lines": 1538,
+   "files": 18,
+   "message": "Reduce decNumber to parsing and printing"
+  },
+  {
+   "minutes": 14.3,
+   "lines": 1529,
+   "files": 18,
+   "message": "Drop braces around single statements"
+  },
+  {
+   "minutes": 14.45,
+   "lines": 1527,
+   "files": 18,
+   "message": "Drop unused returns"
+  },
+  {
+   "minutes": 14.55,
+   "lines": 1522,
+   "files": 18,
+   "message": "Drop unused includes"
+  },
+  {
+   "minutes": 14.68,
+   "lines": 1521,
+   "files": 18,
+   "message": "Trim Makefile"
+  }
+ ]
+}
