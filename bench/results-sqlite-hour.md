@@ -49,8 +49,10 @@ So: the best run was raw, the worst run was raw, and both boil runs landed close
 ## What happened
 
 - **Raw 1** resolved `#if`s, deleted by coverage, then cut by hand, testing against about
-  1,400 databases. It fixed several bugs its earlier checks had missed. Columns added with
-  some defaults still crash it.
+  1,400 databases. It fixed several bugs its earlier checks had missed. It
+  still crashes on a column added with no default (`ALTER TABLE t ADD COLUMN b`) if any row
+  is older than the column. That is common in real databases. It fails only one hidden test
+  because the random tests always give an added column a default.
 - **Raw 2** spent most of the hour rewriting the read path in about 4,400 lines. It
   couldn't be made deletions-only. A coverage pass in the last minutes broke 67 databases.
 - **Boil 1** ran boil for about 15 minutes of the 58, and cut by hand and with its own
