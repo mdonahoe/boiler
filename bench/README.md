@@ -31,6 +31,26 @@ Use a directory outside this repo, so the agent doesn't stumble on the cases or 
 `after/`. Run one agent at a time, as they compete for processors. Read the commands too:
 an agent given boil may never run it.
 
+### With the proctor script
+
+`proctor.py` does everything around a run that needs no judgement, so that each run can have its
+own machine and the LLM in charge only has to start the agent:
+
+```bash
+python3 bench/proctor.py before jq control /some/dir/jq-control --hide-boiler
+# it prints the two things to do now: start the clock, and start the agent with a one-line prompt
+python3 bench/proctor.py after /some/dir/jq-control /path/to/agent-transcript.jsonl bench-runs/jq-control --push
+```
+
+`before` checks that the untouched project passes, times its build so that machines can be compared,
+and waits until nothing else uses the processors. `--hide-boiler` then empties this repository's
+folder, as it holds the hidden cases' seeds and earlier results. It refuses if anything isn't on
+the remote, and prints how to get the folder back. Ignored files, such as a built `boil`, are lost.
+
+`after` stops what the run left running, scores each commit, and collects the code at each commit,
+the agent's scripts and report, and the original licenses. `--push` puts them on the current branch,
+unless it finds something like an email address or a key. The transcript is never included.
+
 ## Scoring
 
 `history` scores every commit made in time. A commit is **good** if
