@@ -14,6 +14,7 @@ drops unrelated files and unused code much faster than you can.
    - use paths relative to the current directory, and only files tracked by git
      (apart from ones it creates or keeps in {tools})
    - exit non-zero if the build fails, and print the same thing every time
+   - be passed to boil by its absolute path, as boil runs it in scratch copies
    - be quick, since it runs hundreds of times. Put a `timeout` on each run.
 2. Let it clear the bulk, then run the tests:
    ```
@@ -27,18 +28,19 @@ drops unrelated files and unused code much faster than you can.
 3. It ends by listing the names that would free the most code if they went, and
    where they are used. You decide, going by the lists of features:
    - `boil --cut NAME,NAME,...` deletes functions, types, macros or files, the
-     statements that use them, and whatever only they needed. It changes nothing
-     unless the check still passes. If it fails, it says what broke.
+     statements that use them, and whatever only they needed. It sets aside
+     any names that break the check, says why, and goes ahead with the rest.
    - `boil --need NAME,...` stops it suggesting those names.
    - `boil --suggest` shows the list again. It is instant.
 
-   Each cut takes up to a minute, so name everything you don't need in one go. Names
-   that aren't on the list work too. You rarely
-   need to read the source.
+   A cut stops after 100 seconds (`--time 3m` changes that), so name everything you
+   don't need in one go: a hundred names are fine. Names that aren't on the list work
+   too. You rarely need to read the source.
 4. When the list has nothing left to cut and your check script covers every listed
    feature, run step 2 again with `--level blocks`. It deletes whatever the check
-   never runs, so gaps in the check become missing features. `--level lines` also
-   tries single statements.
+   never runs, so gaps in the check become missing features. This is the strongest step: expect it to remove most of what is left,
+   and repeat it until it stops helping. `--level lines` also tries single statements.
 
-If it stops at the time limit, run it again to continue. If it rejects your check
+If it stops at the time limit, or you stop it, it keeps what it had checked. Run it
+again to continue. If it rejects your check
 script, it prints why. `BOIL_VERBOSE=1` shows more.
