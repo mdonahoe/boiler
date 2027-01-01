@@ -79,7 +79,11 @@ func ShimMain(args []string) int {
 	cache := os.Getenv(cacheEnv)
 	plan, ok := parseCompile(rest)
 	if os.Getenv(coverEnv) != "" {
-		return runTool(compiler, append(append([]string{}, rest...), "--coverage", "-O0"))
+		args := append(append([]string{}, rest...), "--coverage", "-O0")
+		if ok && plan.compileOnly {
+			return runTool(compiler, args)
+		}
+		return linkLoosely(compiler, args)
 	}
 	if trace := os.Getenv(traceEnv); trace != "" && ok {
 		for _, source := range plan.sources {
@@ -397,4 +401,18 @@ func exitCode(err error) int {
 		return exit.ExitCode()
 	}
 	return 1
+}
+
+// linkLoosely links a program that is only built to be watched. Without
+// optimizing, calls that can't happen are kept, and may be to functions that are
+// gone already, so if it fails it tries again and lets those be missing.
+func linkLoosely(compiler string, args []string) int {
+	output, err := exec.Command(compiler, args...).CombinedOutput()
+	if err != nil && strings.Contains(string(output), "undefined reference") {
+		return runTool(compiler, append(append([]string{}, args...), "-Wl,--unresolved-symbols=ignore-all"))
+	}
+	if err != nil {
+		return runTool(compiler, args) // for its messages
+	}
+	return 0
 }

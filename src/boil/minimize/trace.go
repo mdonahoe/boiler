@@ -2,6 +2,7 @@ package minimize
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -85,7 +86,12 @@ func (m *minimizer) observe(setting string, collect func(dir string)) bool {
 	defer w.close()
 	w.extraEnv = []string{setting}
 	w.patient = true
-	if ok, _ := w.runOutput(); !ok {
+	if ok, output := w.runOutput(); !ok {
+		if !m.expired() {
+			what := map[string]string{traceEnv: "the preprocessor", coverEnv: "coverage", symbolsEnv: "the linker"}
+			name, _, _ := strings.Cut(setting, "=")
+			fmt.Printf("Warning: the build that asks %s what is unused failed, so that step was skipped:\n%s\n", what[name], summarize(output))
+		}
 		return false
 	}
 	dir, err := filepath.EvalSymlinks(w.dir)
@@ -276,8 +282,10 @@ func linkTraced(dir, cache, compiler string, args []string, plan compilePlan, ok
 	}
 	link := append(append(append([]string{}, args...), sectionFlags...), drop)
 	if exec.Command(compiler, link...).Run() != nil {
-		if code := runTool(compiler, args); code != 0 {
-			return code, true
+		if code := linkLoosely(compiler, link); code != 0 {
+			if code := runTool(compiler, args); code != 0 {
+				return code, true
+			}
 		}
 	}
 	// readelf also says which source file each private name is from.
