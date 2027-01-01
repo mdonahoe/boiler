@@ -347,7 +347,7 @@ func (m *minimizer) load() error {
 					} else if strings.HasPrefix(text, "#") {
 						text = ""
 					}
-					if text != "" && !isDoc(path) {
+					if text != "" {
 						f.weight[i] = 1
 					}
 				}
@@ -1120,6 +1120,7 @@ func (m *minimizer) minimize(unread []span) error {
 		} else {
 			m.dropUnexecuted(workers)
 		}
+		m.dropFiles(workers)
 		m.confirm() // so that this much is safe
 		wrappers := m.dropUncompiled(workers)
 		m.dropDead(workers)
@@ -1438,6 +1439,131 @@ func (m *minimizer) dropUnread(workers []*worker, unread []span) {
 		m.drain(workers, []candidate{{spans: left}})
 	}
 }
+
+// dropFiles deletes files that earlier deletions made useless: those with no code
+// left in them, along with what includes or builds them, and those that the
+// command no longer opens.
+func (m *minimizer) dropFiles(workers []*worker) {
+	if m.expired() || m.runErr != nil {
+		return
+	}
+	var empty []string
+	for _, path := range m.paths {
+		f := m.files[path]
+		if !isC(path) || f.keep || m.current.gone[path] || f.lines == nil {
+			continue
+		}
+		left := false
+		for i, info := range f.infos {
+			if m.alive(path, i) && info.code != "" && !(info.directive && harmlessRe.MatchString(info.code)) {
+				left = true
+				break
+			}
+		}
+		if !left {
+			empty = append(empty, path)
+		}
+	}
+	m.note("found %d files with no code left", len(empty))
+	groups := [][]string{empty}
+	for len(groups) > 0 && !m.expired() && m.runErr == nil {
+		group := groups[0]
+		groups = groups[1:]
+		if len(group) == 0 {
+			continue
+		}
+		c := candidate{}
+		for _, path := range group {
+			c.spans = append(c.spans, m.wholeFile(path).spans...)
+		}
+		ok, output := m.try(workers[0], c)
+		if ok {
+			continue
+		}
+		if os.Getenv("BOIL_VERBOSE") != "" {
+			fmt.Println(summarize(output))
+		}
+		names := quotedNames(output)
+		badFiles := map[string]bool{}
+		for _, match := range errorFileRe.FindAllStringSubmatch(output, -1) {
+			badFiles[filepath.Clean(match[1])] = true
+		}
+		var rest []string
+		for _, path := range group {
+			base := filepath.Base(path)
+			object := strings.TrimSuffix(base, filepath.Ext(base)) + ".o"
+			if !names[path] && !names[base] && !names[object] && !names[strings.TrimSuffix(path, filepath.Ext(path))+".o"] && !badFiles[path] {
+				rest = append(rest, path)
+			}
+		}
+		if len(rest) < len(group) {
+			groups = append(groups, rest)
+		} else if len(group) > 1 {
+			// The errors don't say which one matters, so narrow it down.
+			groups = append(groups, group[:len(group)/2], group[len(group)/2:])
+		}
+	}
+
+	for _, c := range m.generatedHeaders() {
+		if m.expired() || m.runErr != nil {
+			return
+		}
+		ok, output := m.try(workers[0], c)
+		if !ok && os.Getenv("BOIL_VERBOSE") != "" {
+			fmt.Println(summarize(output))
+		}
+	}
+
+	w, err := m.newWorker(m.current)
+	if err != nil || m.expired() {
+		return
+	}
+	defer w.close()
+	w.markUnread()
+	w.patient = true
+	if ok, _ := w.runOutput(); ok {
+		unread := w.unread()
+		m.note("found %d files that aren't opened any more", len(unread))
+		m.dropUnread(workers, unread)
+	}
+}
+
+var quotedIncludeRe = regexp.MustCompile(`^\s*#\s*include\s*"([^"]+)"`)
+
+// generatedHeaders returns, for each included header that the build makes, the
+// lines that include it and the makefile text that makes it. Without them, the
+// files it is made from may not be needed either.
+func (m *minimizer) generatedHeaders() []candidate {
+	tracked := map[string]bool{}
+	for _, path := range m.paths {
+		tracked[filepath.Base(path)] = true
+	}
+	includes := map[string][]span{}
+	var order []string
+	for _, path := range m.paths {
+		f := m.files[path]
+		if !isC(path) || f.keep || m.current.gone[path] {
+			continue
+		}
+		for i, line := range f.lines {
+			match := quotedIncludeRe.FindStringSubmatch(line)
+			if match == nil || !m.alive(path, i) || tracked[filepath.Base(match[1])] {
+				continue
+			}
+			if includes[match[1]] == nil {
+				order = append(order, match[1])
+			}
+			includes[match[1]] = append(includes[match[1]], span{path: path, start: i, end: i + 1})
+		}
+	}
+	var found []candidate
+	for _, name := range order {
+		found = append(found, candidate{spans: append(includes[name], m.mentions(name)...)})
+	}
+	return found
+}
+
+var harmlessRe = regexp.MustCompile(`^#\s*(?:include|if|ifdef|ifndef|else|elif|endif|pragma)\b`)
 
 // dropUncompiled deletes the branches of #if that this build doesn't use. It
 // returns the #if lines around the branches that it always uses.

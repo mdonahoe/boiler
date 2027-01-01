@@ -40,6 +40,13 @@ func (m *minimizer) mentions(path string) []span {
 	base := filepath.Base(path)
 	object := strings.TrimSuffix(base, filepath.Ext(base)) + ".o"
 	var spans []span
+	// Whether other files have the same base name.
+	shared := map[string]bool{}
+	for _, p := range m.paths {
+		if b := filepath.Base(p); p != path && strings.TrimSuffix(b, filepath.Ext(b)) == strings.TrimSuffix(base, filepath.Ext(base)) {
+			shared[b], shared[strings.TrimSuffix(b, filepath.Ext(b))+".o"] = true, true
+		}
+	}
 	for _, other := range m.paths {
 		f := m.files[other]
 		if !isMakefile(other) || f.keep || other == path || m.current.gone[other] || f.lines == nil {
@@ -47,12 +54,16 @@ func (m *minimizer) mentions(path string) []span {
 		}
 		for i, piece := range f.lines {
 			word := strings.TrimSpace(piece)
+			whole := strings.TrimRight(word, ":")
 			if cut := strings.LastIndexAny(word, "/)}"); cut >= 0 {
 				word = word[cut+1:]
 			}
 			name := strings.TrimRight(word, ":")
 			if name != base && !(isC(path) && filepath.Ext(path) != ".h" && name == object) {
 				continue
+			}
+			if shared[name] && !namesPath(whole, other, path) {
+				continue // another file with the same name
 			}
 			target := name != word || (i+1 < len(f.lines) && strings.HasPrefix(strings.TrimSpace(f.lines[i+1]), ":"))
 			sp := span{path: other, start: i, end: i + 1}
@@ -67,4 +78,16 @@ func (m *minimizer) mentions(path string) []span {
 		}
 	}
 	return spans
+}
+
+// namesPath reports whether a word in a makefile, such as xdiff/xutils.o, means
+// the file at path rather than another with the same base name.
+func namesPath(word, makefile, path string) bool {
+	stem := func(p string) string { return strings.TrimSuffix(p, filepath.Ext(p)) }
+	if cut := strings.LastIndexAny(word, ")}"); cut >= 0 {
+		// The directory is in a variable, so go by what follows it.
+		return strings.HasSuffix("/"+stem(path), "/"+strings.TrimPrefix(stem(word[cut+1:]), "/")) && strings.Contains(path, "/")
+	}
+	word = stem(filepath.Clean(word))
+	return word == stem(path) || filepath.Join(filepath.Dir(makefile), word) == stem(path)
 }
