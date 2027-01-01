@@ -424,10 +424,20 @@ func (m *minimizer) useOffSwitches(workers []*worker) {
 	}
 	var fresh []offSwitch
 	found := m.offSwitches()
+	// Each switch can mean building almost everything again. When there is a lot of
+	// code, leave small ones until the rest is gone, and don't spend all the time here.
+	total, _ := m.size(m.current)
+	smallest, deadline := 1, m.deadline
+	if len(found) >= 40 {
+		smallest = 10
+	}
+	if m.opts.Level != LevelSwitches {
+		smallest = max(smallest, total/1000)
+		m.deadline = time.Now().Add(time.Until(deadline) / 4)
+		defer func() { m.deadline = deadline }()
+	}
 	for _, s := range found {
-		// When there are many, small ones aren't worth a trial: other passes get
-		// to them.
-		if m.switchTries[s.name] < 2 && (s.lines >= 10 || len(found) < 40) {
+		if m.switchTries[s.name] < 2 && s.lines >= smallest {
 			fresh = append(fresh, s)
 		}
 	}
@@ -443,63 +453,25 @@ func (m *minimizer) useOffSwitches(workers []*worker) {
 			used[s.name] = s.lines
 		}
 	}
-	// Try the largest sets side by side, then those that passed together.
-	queue := [][]offSwitch{fresh}
-	for len(queue) > 0 && !m.expired() && m.runErr == nil {
-		sort.SliceStable(queue, func(i, j int) bool { return weigh(queue[i]) > weigh(queue[j]) })
-		count := min(len(workers), len(queue))
-		sets := queue[:count]
-		queue = append([][]offSwitch{}, queue[count:]...)
-		passed, outputs := make([]bool, count), make([]string, count)
-		var wg sync.WaitGroup
-		for i := range sets {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				passed[i], outputs[i] = m.check(workers[i], together(sets[i]))
-			}(i)
+	narrow(m, workers, [][]offSwitch{fresh}, together, accept, func(set []offSwitch, output string) [][]offSwitch {
+		if len(set) > 1 {
+			return divide(set, output)
 		}
-		wg.Wait()
-		if m.expired() {
-			break
+		m.switchTries[set[0].name]++
+		refused[set[0].name] = set[0].lines
+		failed = append(failed, set[0])
+		if os.Getenv("BOIL_VERBOSE") != "" {
+			fmt.Printf("Off switch %s failed:\n%s\n", set[0].name, summarize(output))
 		}
-		var good [][]offSwitch
-		var all []offSwitch
-		for i, set := range sets {
-			if passed[i] {
-				good = append(good, set)
-				all = append(all, set...)
-			} else if len(set) > 1 {
-				queue = append(queue, divide(set, outputs[i])...)
-			} else {
-				m.switchTries[set[0].name]++
-				refused[set[0].name] = set[0].lines
-				failed = append(failed, set[0])
-				if os.Getenv("BOIL_VERBOSE") != "" {
-					fmt.Printf("Off switch %s failed:\n%s\n", set[0].name, summarize(outputs[i]))
-				}
-			}
-		}
-		if len(good) == 0 {
-			continue
-		}
-		if len(good) == 1 {
-			m.keep(together(all)) // nothing else was kept since it passed
-			accept(all)
-		} else if ok, _ := m.try(workers[0], together(all)); ok {
-			accept(all)
-		} else {
-			for _, set := range good {
-				if ok, _ := m.try(workers[0], together(set)); ok {
-					accept(set)
-				}
-			}
-		}
-	}
+		return nil
+	})
+	soon := m.deadline
+	m.deadline = deadline
 	m.confirm()
 	// Few projects build with every switch. If one only failed because something
 	// it left out is still mentioned, delete the mentions as well.
 	sort.Slice(failed, func(i, j int) bool { return failed[i].lines > failed[j].lines })
+	m.deadline = soon
 	stop := time.Now().Add(time.Until(m.deadline) / 2)
 	for _, s := range failed {
 		if s.lines < 20 || time.Now().After(stop) || m.runErr != nil {
@@ -510,12 +482,81 @@ func (m *minimizer) useOffSwitches(workers []*worker) {
 			delete(refused, s.name)
 		}
 	}
+	m.deadline = deadline
 	m.confirm()
 	if len(used) > 0 {
 		fmt.Printf("Left out what these macros turn off: %s\n", biggest(used))
 	}
 	if len(refused) > 0 {
 		fmt.Printf("Not these, as the check or the build needs something they turn off: %s\n", biggest(refused))
+	}
+}
+
+// narrow deletes as many as it can of sets, where a set that fails is split and each
+// part tried again. It tries the largest side by side, then those that passed together.
+// That way no trial has to be repeated because another one was kept meanwhile.
+func narrow[T any](m *minimizer, workers []*worker, queue []T, spans func(T) candidate, accept func(T), split func(T, string) []T) {
+	weigh := func(set T) int {
+		_, lines := m.apply(m.current, spans(set))
+		return lines
+	}
+	for len(queue) > 0 && !m.expired() && m.runErr == nil {
+		weights := map[int]int{}
+		order := make([]int, len(queue))
+		for i := range queue {
+			order[i], weights[i] = i, weigh(queue[i])
+		}
+		sort.SliceStable(order, func(i, j int) bool { return weights[order[i]] > weights[order[j]] })
+		var sets, rest []T
+		for _, i := range order {
+			if weights[i] == 0 {
+				accept(queue[i]) // it's gone already
+			} else if len(sets) < len(workers) {
+				sets = append(sets, queue[i])
+			} else {
+				rest = append(rest, queue[i])
+			}
+		}
+		queue = rest
+		passed, outputs := make([]bool, len(sets)), make([]string, len(sets))
+		var wg sync.WaitGroup
+		for i := range sets {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				passed[i], outputs[i] = m.check(workers[i], spans(sets[i]))
+			}(i)
+		}
+		wg.Wait()
+		if m.expired() {
+			break
+		}
+		var good []T
+		var all candidate
+		for i, set := range sets {
+			if passed[i] {
+				good = append(good, set)
+				all.spans = append(all.spans, spans(set).spans...)
+			} else {
+				queue = append(queue, split(set, outputs[i])...)
+			}
+		}
+		if len(good) == 1 {
+			m.keep(all) // nothing else was kept since it passed
+			accept(good[0])
+		} else if len(good) > 1 {
+			if ok, _ := m.try(workers[0], all); ok {
+				for _, set := range good {
+					accept(set)
+				}
+				continue
+			}
+			for _, set := range good {
+				if ok, _ := m.try(workers[0], spans(set)); ok {
+					accept(set)
+				}
+			}
+		}
 	}
 }
 
@@ -549,13 +590,6 @@ func together(set []offSwitch) (c candidate) {
 		c.spans = append(c.spans, s.spans...)
 	}
 	return c
-}
-
-func weigh(set []offSwitch) (lines int) {
-	for _, s := range set {
-		lines += s.lines
-	}
-	return lines
 }
 
 // growSwitch turns on a switch, and deletes the uses of what it leaves out as

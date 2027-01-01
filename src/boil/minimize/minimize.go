@@ -224,6 +224,9 @@ func Run(opts Options) error {
 	} else {
 		fmt.Println("Nothing more can be removed at this level.")
 	}
+	if endCount == count {
+		m.explainFiles()
+	}
 	s.Learned = nil
 	for name := range m.learned {
 		s.Learned = append(s.Learned, name)
@@ -1439,6 +1442,27 @@ func (m *minimizer) definedIn(sp span) map[string]bool {
 
 func noNames(span) map[string]bool { return nil }
 
+// explainFiles says why no file could be dropped, if most of them aren't code.
+// Only a person can tell that what reads them isn't needed.
+func (m *minimizer) explainFiles() {
+	var odd []string
+	left := 0
+	for _, path := range m.paths {
+		if m.current.gone[path] || m.files[path].keep {
+			continue
+		}
+		left++
+		if !isC(path) {
+			odd = append(odd, path)
+		}
+	}
+	if len(odd) > 200 && len(odd) > left/2 {
+		fmt.Printf("Note: no files could be dropped, as the command reads %d that aren't C, such as %s. "+
+			"If a step goes through every file, say for a checksum or version number, take it out of the build and run this again.\n",
+			len(odd), odd[len(odd)/2])
+	}
+}
+
 // dropUnread deletes the files that the command never opened.
 func (m *minimizer) dropUnread(workers []*worker, unread []span) {
 	if len(unread) == 0 {
@@ -1617,7 +1641,7 @@ func (m *minimizer) dropUnexecuted(workers []*worker) {
 			bodies = append(bodies, body)
 		}
 	}
-	m.leftovers = append(m.leftovers, m.tryLearning(workers[0], bodies, noNames)...)
+	m.dropMost(workers, bodies, noNames)
 	m.dropDead(workers)
 	m.confirm()
 	if m.opts.Level == LevelFunctions || m.expired() {
@@ -1626,7 +1650,7 @@ func (m *minimizer) dropUnexecuted(workers []*worker) {
 	}
 	blocks, _ := m.unexecuted()
 	m.note("found %d blocks that never run", len(blocks))
-	m.leftovers = append(m.leftovers, m.tryLearning(workers[0], blocks, noNames)...)
+	m.dropMost(workers, blocks, noNames)
 	m.dropDead(workers)
 	m.dropUnlinked(workers)
 }
@@ -1661,8 +1685,25 @@ func (m *minimizer) dropUnlinked(workers []*worker) {
 	if len(spans) == 0 {
 		return
 	}
-	m.leftovers = append(m.leftovers, m.tryLearning(workers[0], spans, m.definedIn)...)
+	m.dropMost(workers, spans, m.definedIn)
 	m.dropDead(workers)
+}
+
+// dropMost deletes all of spans but the few that turn out to be needed.
+func (m *minimizer) dropMost(workers []*worker, spans []span, namesOf func(span) map[string]bool) {
+	// Errors say what was needed. If the program only behaves differently, split the
+	// spans until what matters is found. This is worth doing at once, as it is most of the code.
+	if left := m.tryLearning(workers[0], spans, namesOf); len(left) > 1 {
+		narrow(m, workers, m.split(candidate{spans: left}), func(c candidate) candidate { return c }, func(candidate) {},
+			func(c candidate, _ string) []candidate {
+				if _, lines := m.apply(m.current, c); len(c.spans) == 1 || lines < 12 {
+					m.leftovers = append(m.leftovers, c.spans...) // small, so these can wait
+					return nil
+				}
+				return m.split(c)
+			})
+		m.confirm()
+	}
 }
 
 // dropDead repeatedly removes everything that has become unreachable. Names that
