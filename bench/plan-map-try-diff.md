@@ -21,6 +21,21 @@ overhead went on writing and fixing deletion scripts, and 21% on reading.
   - Pair changed lines in order, limit the comparisons, and don't let one line pair with
     another far ahead, as that stops all those between from matching.
 
+Trials that pass are committed to the `boiling` branch through boil's own index, and failed ones
+are recorded with their error, so a deletion can be undone on its own.
+
+## The check decides
+
+From the next round, agents treat the check as the whole specification. They don't write tests or
+fuzzers, and don't keep code for its intent: if the check passes, the code wasn't needed. The
+current prompt says not to write tests, but also that new cases will be scored, and most agents
+took that as a reason to test further. So the next prompt drops that sentence.
+
+The checks have to earn that trust, and that is work for whoever writes them, once per project,
+not for each agent. Known gaps to fill first: supertype queries and a trailing `.` (tree-sitter),
+objects with 9 or more keys, newline escapes, parse errors and huge exponents (jq). The feature
+list should say either way for anything the check leaves out, such as `$RANDOM` in bash.
+
 ## More to keep, from the same projects
 
 Each needs only a `cases.py` and a feature list. Don't run boil on the new ones until the new
