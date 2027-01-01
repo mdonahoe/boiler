@@ -61,6 +61,60 @@ func TestSegmentBraceOnItsOwnLine(t *testing.T) {
 	}
 }
 
+func TestCutSetsAsideOnlyTheNamesThatBreakTheCheck(t *testing.T) {
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("needs gcc")
+	}
+	project(t, map[string]string{"a.c": gnuStyle})
+	command := []string{"sh", "-c", "gcc -o a a.c && ./a"}
+	if err := (&session{Command: command}).save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := Cut([]string{"main", "fancy", "nothing"}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile("a.c")
+	if strings.Contains(string(data), "fancy") || !strings.Contains(string(data), "main") {
+		t.Errorf("want only main left:\n%s", data)
+	}
+}
+
+func TestBlocksEmptiesFunctionsThatNeverRun(t *testing.T) {
+	for _, tool := range []string{"gcc", "gcov", "make"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("needs " + tool)
+		}
+	}
+	project(t, map[string]string{
+		"Makefile": "a: a.o b.o\n\tgcc -o a a.o b.o\n%.o: %.c\n\tgcc -MMD -MF $*.d -c -o $@ $<\n",
+		"b.c":      "int deep(int x)\n{\n\tx *= 2;\n\treturn x;\n}\n\nint rare(int x)\n{\n\tx = deep(x);\n\treturn x;\n}\n",
+		"a.c": "#include <stdio.h>\nint rare(int x);\nint main(int argc, char **argv)\n{\n\tint (*f)(int) = rare;\n" +
+			"\tif (argc > 1)\n\t\tprintf(\"%d\\n\", f(argc));\n\tputs(\"hi\");\n\treturn 0;\n}\n",
+	})
+	commit := strings.TrimSpace(run(t, "git", "rev-parse", "HEAD"))
+	err := Run(Options{Command: []string{"sh", "-c", "make -s a && ./a"}, Level: LevelBlocks, Limit: time.Minute, SameAs: commit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := ""
+	for _, name := range []string{"a.c", "b.c"} {
+		data, _ := os.ReadFile(name)
+		all += string(data)
+	}
+	if strings.Contains(all, "deep") || strings.Contains(all, "argc > 1") || !strings.Contains(all, "puts") {
+		t.Errorf("want only the code that prints hi:\n%s", all)
+	}
+}
+
+func run(t *testing.T, name string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command(name, args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s %v: %s", name, args, out)
+	}
+	return string(out)
+}
+
 func TestCutRemovesUsesAndWhatOnlyTheyNeeded(t *testing.T) {
 	if _, err := exec.LookPath("gcc"); err != nil {
 		t.Skip("needs gcc")
