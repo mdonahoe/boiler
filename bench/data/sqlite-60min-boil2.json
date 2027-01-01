@@ -1,0 +1,166 @@
+{
+ "task": "sqlite",
+ "points": [
+  {
+   "commit": "20e77612d5",
+   "message": "original",
+   "minutes": 0,
+   "cost": 0,
+   "lines": 921112,
+   "files": 2213,
+   "valid": true,
+   "violations": [],
+   "passed": 1071,
+   "total": 1071,
+   "failures": []
+  },
+  {
+   "commit": "9cb9894f6b",
+   "message": "Drop unrelated files, trim the shell and the makefile",
+   "minutes": 15.6,
+   "cost": 1318250,
+   "lines": 199782,
+   "files": 181,
+   "valid": true,
+   "violations": [],
+   "passed": 1071,
+   "total": 1071,
+   "failures": []
+  },
+  {
+   "commit": "df1eb87bb3",
+   "message": "Drop unreachable code",
+   "minutes": 17.1,
+   "cost": 1346124,
+   "lines": 108497,
+   "files": 97,
+   "valid": true,
+   "violations": [],
+   "passed": 1071,
+   "total": 1071,
+   "failures": []
+  },
+  {
+   "commit": "360172c0e1",
+   "message": "Drop code that reading a table never runs",
+   "minutes": 23.1,
+   "cost": 1753246,
+   "lines": 48116,
+   "files": 95,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "huge text"
+   ]
+  },
+  {
+   "commit": "f7450284ae",
+   "message": "Keep only the SQL and the VDBE opcodes that reading a table needs",
+   "minutes": 38.8,
+   "cost": 3701954,
+   "lines": 34361,
+   "files": 67,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "huge text"
+   ]
+  },
+  {
+   "commit": "5909c68eb2",
+   "message": "Build without Tcl",
+   "minutes": 44.5,
+   "cost": 4216925,
+   "lines": 26207,
+   "files": 63,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "huge text"
+   ]
+  },
+  {
+   "commit": "edfe2d21f5",
+   "message": "Drop blocks that reading a table never runs",
+   "minutes": 50.9,
+   "cost": 4460157,
+   "lines": 25177,
+   "files": 63,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "huge text"
+   ]
+  },
+  {
+   "commit": "3924b8c142",
+   "message": "Drop more blocks that reading a table does not need",
+   "minutes": 53.3,
+   "cost": 4494063,
+   "lines": 25012,
+   "files": 63,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "huge text"
+   ]
+  },
+  {
+   "commit": "42ee178dda",
+   "message": "Drop no-op statements and unused names",
+   "minutes": 54.7,
+   "cost": 4778108,
+   "lines": 22252,
+   "files": 63,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "huge text"
+   ]
+  },
+  {
+   "commit": "50e0ed5fa8",
+   "message": "Drop unused local variables",
+   "minutes": 56.0,
+   "cost": 4850691,
+   "lines": 22147,
+   "files": 62,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "huge text"
+   ]
+  },
+  {
+   "commit": "3b53048f7e",
+   "message": "Drop code that became unused",
+   "minutes": 56.7,
+   "cost": 4886014,
+   "lines": 22141,
+   "files": 62,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "huge text"
+   ]
+  }
+ ],
+ "minutes": 57.1,
+ "cost": 4957295
+}
