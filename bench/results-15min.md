@@ -25,3 +25,10 @@ To keep in mind:
 Changed after the second run: `cases.py`, which agents can read, gave the seed for the held
 cases. The advice agent on tree-sitter noticed and reported it, and says it didn't use it. The held
 seeds were replaced before anything was scored, and agents' copies no longer have them.
+
+Changed after run 10 (git, control), before scoring anything: that run is void and will be
+done again after the others. A subagent analysing the finished bash runs left 19 stuck copies
+of reduced bash running, which took up much of the processor for most of it. They were stopped
+15 seconds into run 11. The new run replaces the old one whichever is better. The tree-sitter and
+jq analyses overlapped with run 9 (bash, advice) but left nothing running. No more analyses will
+run during a timed run.
