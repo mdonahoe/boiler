@@ -174,3 +174,23 @@ func TestCutRemovesUsesAndWhatOnlyTheyNeeded(t *testing.T) {
 		t.Errorf("leftovers:\n%s", data)
 	}
 }
+
+// timeout(1) puts what it runs in a process group of its own.
+func TestNothingIsLeftRunning(t *testing.T) {
+	for _, tool := range []string{"timeout", "pkill", "pgrep"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("needs " + tool)
+		}
+	}
+	project(t, map[string]string{"a.txt": "hi\n"})
+	mark := "47.0" + strings.TrimPrefix(filepath.Base(t.TempDir()), "00") + "1357"
+	w := &worker{m: &minimizer{opts: Options{Command: []string{"sh", "-c", "timeout 50 sh -c 'sleep " + mark + " & true'; true"}}, timeout: 5 * time.Second,
+		deadline: time.Now().Add(time.Minute)}, dir: "."}
+	if ok, output := w.runOutput(); !ok {
+		t.Fatal(output)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if out, _ := exec.Command("pgrep", "-f", "sleep "+mark).Output(); len(out) > 0 {
+		t.Errorf("still running: %s", out)
+	}
+}
