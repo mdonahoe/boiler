@@ -130,6 +130,21 @@ def copy_boiler(directory):
     git(directory, "commit", "-qm", "boiler")
 
 
+def reference(task_name, task):
+    """
+    Return a copy of the original for the hidden tests to build and run. It is kept, so
+    that it is only built once. Rules are checked against a fresh copy instead.
+    """
+    path = os.path.join(CACHE_DIR, "reference-" + task_name)
+    if not os.path.isdir(path):
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        fresh = tempfile.mkdtemp(prefix="reference_", dir=CACHE_DIR)
+        make_original(task, os.path.join(fresh, "tree"))
+        os.rename(os.path.join(fresh, "tree"), path)
+        os.rmdir(fresh)
+    return path
+
+
 def setup(task_name, arm, directory, context_budget, minutes):
     task = load_task(task_name)
     directory = os.path.abspath(directory)
@@ -216,7 +231,8 @@ def score(task_name, directory, before=None, commit=None, more=False):
         visible = subprocess.run(["timeout", "-k", "5", "600", "sh", "-c", task["test_command"]],
                                  cwd=submission, capture_output=True, text=True)
         hidden = subprocess.run(
-            [sys.executable, os.path.join(BOILER_DIR, task["hidden_tests"]), original, submission]
+            [sys.executable, os.path.join(BOILER_DIR, task["hidden_tests"]),
+             reference(task_name, task), submission]
             + (task["more_hidden_tests"] if more else []),
             capture_output=True, text=True, timeout=1800)
         if hidden.returncode != 0:
