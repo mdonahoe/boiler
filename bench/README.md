@@ -1,6 +1,6 @@
 # Boiling benchmark
 
-Can an agent reduce a large project to a few features, using deletions only? And does
+Can an LLM reduce a large project to a few features, using deletions only? And does
 giving it `boil` help? The same task is run in three arms:
 
 - `control`: the task and its checks
@@ -8,11 +8,11 @@ giving it `boil` help? The same task is run in three arms:
 - `boil`: the same as `advice`, plus the `boil` binary and a short guide to it
 
 So `control` against `advice` shows what the advice is worth, and `advice` against `boil`
-what the tool is worth. Every agent gets these, next to its workspace:
+what the tool is worth. Every subject gets these, next to its workspace:
 
-- `check.py`, the functional check: hundreds of cases, compared with what the original does.
+- `check.py`, the feature check: hundreds of cases, compared with what the original does.
   If it passes, the features count as working. Agents don't have to write tests.
-- `valid.py`, the edit check: the deletions-only rule, and the score.
+- `valid.py`, the deletion check, which also prints the score.
 - `time_left.py`.
 
 ## Terms
@@ -21,7 +21,7 @@ Who does what:
 - **Designer**: reads the summary of a round and proposes the next: what to find out, which tasks and
   groups, what to change, and what result would count as success, all before the first run. May
   look for new projects and tasks. A person approves each proposal.
-- **Proctor**: runs a test: sets it up, starts the clock, scores it. Mostly `proctor.py`.
+- **Proctor**: carries out a run: sets it up, starts the clock, scores it. Mostly `proctor.py`.
 - **Subject**: the LLM being tested, for one run only. It knows only its prompt.
 - **Analyst**: studies finished runs, transcripts included, and writes the summary for the designer.
 
@@ -30,9 +30,14 @@ What they work on:
 - **Task**: a project and the features to keep, such as git with `git log --oneline`.
 - **Group**: what a subject is given: control, advice or boil. `bench.py` calls it ARM.
 - **Run**: one subject doing one task, once. **Round**: a set of runs planned together.
-- **Check**: the functional test that subjects can run. **Edit rule**: deletions only, see `valid.py`.
-- **Result**: the smallest commit of a run that passes the check and the edit rule, and, in the first
-  round, the hidden cases.
+- **Feature check**: do the features still work? `check.py` runs it. Each input in it is a **case**.
+- **Deletion check**: was this made only by deleting? It enforces the **deletion rule**. `valid.py` runs it.
+- **Valid commit**: one that passes both checks.
+- **Hidden cases**: more feature cases, which the subject never sees. Only the first round has them.
+- **Score**: the lines and files left. `valid.py` prints it too.
+- **Result**: the smallest valid commit of a run. In the first round it must pass the hidden cases too.
+
+Avoid "test" alone: it could be a case, a run, or a project's own test suite.
 
 `boil` is the tool, and "the boil group" is the group. Subjects "reduce" a project.
 
@@ -42,24 +47,24 @@ What they work on:
 make boil
 python3 bench/bench.py setup jq control /some/dir/jq-control   # prints the prompt
 python3 bench/bench.py start /some/dir/jq-control              # starts the clock
-# give the prompt to a fresh agent at once. When it's done:
+# give the prompt to a fresh subject at once. When it's done:
 python3 bench/bench.py history jq /some/dir/jq-control /path/to/agent-transcript.jsonl
 python3 bench/bench.py calls /path/to/agent-transcript.jsonl   # every command it ran
 python3 bench/bench.py audit /path/to/agent-transcript.jsonl
 ```
 
-Use a directory outside this repo, so the agent doesn't stumble on the cases or a finished
-`after/`. Run one agent at a time, as they compete for processors. Read the commands too:
-an agent given boil may never run it.
+Use a directory outside this repo, so the subject doesn't stumble on the cases or a finished
+`after/`. Run one subject at a time, as they compete for processors. Read the commands too:
+a subject given boil may never run it.
 
 ### With the proctor script
 
 `proctor.py` does everything around a run that needs no judgement, so that each run can have its
-own machine and the LLM in charge only has to start the agent:
+own machine and the proctor only has to start the subject:
 
 ```bash
 python3 bench/proctor.py before jq control /some/dir/jq-control --hide-boiler
-# it prints the two things to do now: start the clock, and start the agent with a one-line prompt
+# it prints the two things to do now: start the clock, and start the subject with a one-line prompt
 python3 bench/proctor.py after /some/dir/jq-control /path/to/agent-transcript.jsonl bench-runs/jq-control --push
 ```
 
@@ -69,15 +74,15 @@ folder, as it holds the hidden cases' seeds and earlier results. It refuses if a
 the remote, and prints how to get the folder back. Ignored files, such as a built `boil`, are lost.
 
 `after` stops what the run left running, scores each commit, and collects the code at each commit,
-the agent's scripts and report, and the original licenses. `--push` puts them on the current branch,
+the subject's scripts and report, and the original licenses. `--push` puts them on the current branch,
 unless it finds something like an email address or a key. The transcript is never included.
 
 ## Scoring
 
 `history` scores every commit made in time. A commit is **good** if
 
-1. it follows the deletions-only rule (`tests/subset_rule.py`),
-2. it passes every case of the functional check, and
+1. it passes the deletion check (`tests/subset_rule.py` has the rule),
+2. it passes every case of the feature check, and
 3. it passes the held cases: others of the same random kinds, made with other seeds. These
    only catch code that was fitted to the exact cases.
 
@@ -92,7 +97,7 @@ that mention a path inside this repo (it assumes a checkout named `boiler`).
 
 - [results-15min.md](results-15min.md): all five tasks, three arms
 
-The ones below are from an earlier version, in which agents had to write their own checks.
+The ones below are from an earlier version, in which subjects had to write their own checks.
 They can't be compared with the one above. Commit 07699d9 has the code for them.
 
 - [results-git.md](results-git.md): the fair test, on a project boil had never seen
@@ -123,4 +128,4 @@ to keep. `prepare` is an optional script that edits the original first. `c_like`
 
 Add `tasks/NAME/cases.py`, as described in `check.py`. The cases decide what "works" means,
 so cover each listed feature, with random cases as well as fixed ones. The whole check should
-take a few seconds, as agents and boil run it hundreds of times.
+take a few seconds, as subjects and boil run it hundreds of times.
