@@ -1,7 +1,7 @@
 # Boiling benchmark
 
 Can an LLM reduce a large project to a few features, using deletions only? And does
-giving it `boil` help? The same task is run in three arms:
+giving it `boil` help? The same task is given to three groups:
 
 - `control`: the task and its checks
 - `advice`: the same, plus what has worked for others
@@ -11,7 +11,7 @@ So `control` against `advice` shows what the advice is worth, and `advice` again
 what the tool is worth. Every subject gets these, next to its workspace:
 
 - `check.py`, the feature check: hundreds of cases, compared with what the original does.
-  If it passes, the features count as working. Agents don't have to write tests.
+  If it passes, the features count as working. Subjects don't have to write tests.
 - `valid.py`, the deletion check, which also prints the score.
 - `time_left.py`.
 
@@ -48,9 +48,9 @@ make boil
 python3 bench/bench.py setup jq control /some/dir/jq-control   # prints the prompt
 python3 bench/bench.py start /some/dir/jq-control              # starts the clock
 # give the prompt to a fresh subject at once. When it's done:
-python3 bench/bench.py history jq /some/dir/jq-control /path/to/agent-transcript.jsonl
-python3 bench/bench.py calls /path/to/agent-transcript.jsonl   # every command it ran
-python3 bench/bench.py audit /path/to/agent-transcript.jsonl
+python3 bench/bench.py history jq /some/dir/jq-control /path/to/transcript.jsonl
+python3 bench/bench.py calls /path/to/transcript.jsonl   # every command it ran
+python3 bench/bench.py audit /path/to/transcript.jsonl
 ```
 
 Use a directory outside this repo, so the subject doesn't stumble on the cases or a finished
@@ -65,7 +65,7 @@ own machine and the proctor only has to start the subject:
 ```bash
 python3 bench/proctor.py before jq control /some/dir/jq-control --hide-boiler
 # it prints the two things to do now: start the clock, and start the subject with a one-line prompt
-python3 bench/proctor.py after /some/dir/jq-control /path/to/agent-transcript.jsonl bench-runs/jq-control --push
+python3 bench/proctor.py after /some/dir/jq-control /path/to/transcript.jsonl bench-runs/jq-control --push
 ```
 
 `before` checks that the untouched project passes, times its build so that machines can be compared,
