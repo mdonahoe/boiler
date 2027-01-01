@@ -14,7 +14,7 @@ import json
 import math
 import sys
 
-COLORS = {"raw": "#c2410c", "boil": "#1d4ed8"}
+COLORS = {"raw": "#c2410c", "boil": "#1d4ed8", "guided": "#15803d"}
 WIDTH, HEIGHT, LEFT, TOP, GAP = 470, 380, 70, 84, 90
 
 
@@ -72,7 +72,9 @@ def main():
            '<rect width="100%" height="100%" fill="#ffffff"/>',
            f'<text x="16" y="26" font-size="16" font-weight="600" fill="#111827">{html.escape(title)}</text>']
     at = 16
-    for arm, text in (("raw", "without boil"), ("boil", "with boil")):
+    for arm, text in (("raw", "without boil"), ("boil", "with boil"), ("guided", "boil and guide")):
+        if arm not in [name for name, _ in runs]:
+            continue
         out.append(f'<line x1="{at}" x2="{at + 22}" y1="48" y2="48" stroke="{COLORS[arm]}" stroke-width="2"/>')
         out.append(f'<text x="{at + 28}" y="52">{text}</text>')
         at += 125
