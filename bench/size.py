@@ -43,11 +43,9 @@ def count_code_lines(path, c_like=(), hash_like=()):
 
 
 def measure(directory, task):
-    """Size of the code, with tests and vendored code kept out of the headline."""
+    """Size of the code, with vendored code kept out of the headline."""
     result = {"lines": 0, "files": 0, "vendored_lines": 0, "vendored_files": 0}
     for path in list_files(directory):
-        if path in task["protected"]:
-            continue
         prefix = "vendored_" if any(fnmatch.fnmatch(path, p) for p in task["vendored"]) else ""
         result[prefix + "files"] += 1
         result[prefix + "lines"] += count_code_lines(

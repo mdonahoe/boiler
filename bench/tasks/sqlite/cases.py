@@ -1,25 +1,16 @@
-#!/usr/bin/env python3
 """
-Hidden tests for the sqlite task: compares `sqlite3d FILE "SELECT * FROM t"` from
-the original and submitted programs, on fixed and random databases.
-
-Usage: hidden.py ORIGINAL_DIR SUBMISSION_DIR [--random COUNT] [--added COUNT]
-
-A larger count starts with the same databases as a smaller one. --added makes more random
-ones, each with a few columns added by ALTER TABLE, often with no default.
+Cases for the sqlite task: `sqlite3d FILE "SELECT * FROM t"` on many databases, which
+Python's own sqlite3 module makes.
 """
 
-import concurrent.futures
-import json
 import os
 import random
 import sqlite3
-import sys
-import tempfile
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-from test_select import build, create, run
+PROGRAM = "sqlite3d"
+BUILD = ["make", "-j4", "sqlite3d"]
+MESSAGES = "exact"
+COPY = True
 
 SERIES = "WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<%d) "
 
@@ -168,44 +159,45 @@ def added_case(rng):
     return sql
 
 
-def compare(programs, case):
-    """Return whether both programs do the same with this database."""
-    results = []
-    with tempfile.TemporaryDirectory() as tmp:
-        path = os.path.join(tmp, "test.db")
-        for program in programs:
-            create(path, case)
-            results.append(run(program, tmp, "test.db"))
-            if os.path.exists(path):
-                os.remove(path)
-    return results[0] == results[1]
+def indexed_case(rng):
+    """A table with an index on every column, so that the index alone can answer."""
+    names = [f"c{i}" for i in range(rng.randrange(1, 5))]
+    key = rng.randrange(3)
+    columns = [f"{name} {rng.choice(['', 'INT', 'TEXT', 'REAL'])}" for name in names]
+    if key:
+        names.append("k")
+        columns.append("k INT PRIMARY KEY" if key == 1 else "k TEXT PRIMARY KEY")
+    parts = [name + rng.choice(["", "", " DESC", " COLLATE NOCASE"]) for name in rng.sample(names, len(names))]
+    sql = f"CREATE TABLE t({', '.join(columns)}){' WITHOUT ROWID' if key == 2 else ''}; CREATE INDEX i ON t({', '.join(parts)});"
+    for n in rng.sample(range(1000), rng.choice([2, 30, 200])):
+        values = [rng.choice([str(rng.randrange(20)), f"'{rng.choice('abXY')}{rng.randrange(9)}'", "NULL"]) for _ in names]
+        if key:
+            values[-1] = str(n)
+        sql += f"INSERT INTO t VALUES({', '.join(values)});"
+    return sql
 
 
-def option(name, default):
-    return int(sys.argv[sys.argv.index(name) + 1]) if name in sys.argv else default
+def cases(kind):
+    if kind == "check":
+        yield from FIXED.items()
+    first = {"check": 11, "held": 1011}[kind]
+    for n, (name, make, count) in enumerate((("random", random_case, 200), ("added", added_case, 100), ("indexed", indexed_case, 60))):
+        rng = random.Random(first + n)
+        for i in range(count):
+            yield f"{name} {i}", make(rng)
 
 
-def main():
-    count = option("--random", 80)
-    cases = dict(FIXED)
-    rng = random.Random(11)
-    for i in range(count):
-        cases[f"random {i}"] = random_case(rng)
-    rng = random.Random(12)
-    for i in range(option("--added", 0)):
-        cases[f"added {i}"] = added_case(rng)
-    programs = []
-    for directory in sys.argv[1:3]:
-        errors = build(os.path.abspath(directory))
-        if errors:
-            print(json.dumps({"passed": 0, "total": len(cases), "failures": ["build failed: " + errors[-500:]]}))
-            return
-        programs.append(os.path.join(os.path.abspath(directory), "sqlite3d"))
-    with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        same = list(pool.map(lambda case: compare(programs, case), cases.values()))
-    failures = [name for name, ok in zip(cases, same) if not ok]
-    print(json.dumps({"passed": len(cases) - len(failures), "total": len(cases), "failures": failures}))
+def write(path, case):
+    file = os.path.join(path, "test.db")
+    if isinstance(case, bytes):
+        with open(file, "wb") as f:
+            f.write(case)
+    elif case is not None:
+        db = sqlite3.connect(file, isolation_level=None)
+        db.execute("PRAGMA synchronous=OFF")
+        db.executescript(case)
+        db.close()
 
 
-if __name__ == "__main__":
-    main()
+def command(program, path):
+    return [program, "test.db", "SELECT * FROM t"], path

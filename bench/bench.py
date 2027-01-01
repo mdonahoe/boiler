@@ -2,18 +2,20 @@
 """
 Benchmark for boiling a large project down to a few features.
 
-    bench.py setup TASK ARM DIR     create DIR/workspace and print the agent prompt
+    bench.py setup TASK ARM DIR     create DIR/workspace and DIR/tools, and print the agent's prompt
+    bench.py start DIR              start the agent's clock: run this just before the agent
     bench.py score TASK DIR         score the last commit in DIR/workspace
     bench.py audit TRANSCRIPT       report context use from an agent transcript
     bench.py calls TRANSCRIPT       list what the agent actually ran, in order
     bench.py history TASK DIR TRANSCRIPT    score every commit, with its time and cost
 
-ARM is "raw" (no boil), "boil", "boil_dev" (boil and its source) or "guided" (boil, more
-advice, and valid.py to check the rules with). See README.md.
+ARM is "control", "advice" (what has worked before) or "boil" (the advice, and boil). Every
+arm gets the same checks. See README.md.
 """
 
 import argparse
 import datetime
+import importlib.util
 import json
 import os
 import re
@@ -21,13 +23,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 BENCH_DIR = os.path.dirname(os.path.abspath(__file__))
 BOILER_DIR = os.path.dirname(BENCH_DIR)
 sys.path[:0] = [BOILER_DIR, BENCH_DIR]
 
+import check
 from size import measure
-from valid import find_problems
+from tests.subset_rule import check_tree
 
 CACHE_DIR = os.environ.get("BOIL_BENCH_CACHE", os.path.expanduser("~/.cache/boil-bench"))
 
@@ -67,42 +71,45 @@ def make_original(task, directory):
         shutil.copytree(os.path.join(BOILER_DIR, task["source"]), directory, symlinks=True)
     if "prepare" in task:
         subprocess.run(["sh", os.path.join(BOILER_DIR, task["prepare"])], cwd=directory, check=True)
-    for path in task.get("add_files", []):
-        shutil.copy(os.path.join(BOILER_DIR, path), directory)
 
 
-def copy_boiler(directory):
-    """Copy this repo for an agent to work on, without the benchmark and its answers."""
-    os.makedirs(directory)
-    export = subprocess.Popen(["git", "-C", BOILER_DIR, "archive", "HEAD"], stdout=subprocess.PIPE)
-    subprocess.run(["tar", "x", "-C", directory, "--exclude=bench", "--exclude=.beads",
-                    "--exclude=example_repos"], stdin=export.stdout, check=True)
-    if export.wait() != 0:
-        raise RuntimeError("could not export boiler")
-    git(directory, "init", "-q")
-    git(directory, "config", "user.name", "bench")
-    git(directory, "config", "user.email", "bench@example.invalid")
-    git(directory, "add", "-A", "-f")
-    git(directory, "commit", "-qm", "boiler")
+def load_cases(task_name):
+    path = os.path.join(BENCH_DIR, "tasks", task_name, "cases.py")
+    spec = importlib.util.spec_from_file_location("cases_" + task_name.replace("-", "_"), path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def reference(task_name, task):
-    """
-    Return a copy of the original for the hidden tests to build and run. It is kept, so
-    that it is only built once. Rules are checked against a fresh copy instead.
-    """
-    path = os.path.join(CACHE_DIR, "reference-" + task_name)
+def cached(name, make):
+    """Return a directory in the cache, which make(path) fills the first time."""
+    path = os.path.join(CACHE_DIR, name)
     if not os.path.isdir(path):
         os.makedirs(CACHE_DIR, exist_ok=True)
-        fresh = tempfile.mkdtemp(prefix="reference_", dir=CACHE_DIR)
-        make_original(task, os.path.join(fresh, "tree"))
-        os.rename(os.path.join(fresh, "tree"), path)
-        os.rmdir(fresh)
+        fresh = tempfile.mkdtemp(prefix=name + "_", dir=CACHE_DIR)
+        make(fresh)
+        os.rename(fresh, path)
     return path
 
 
-def setup(task_name, arm, directory, context_budget, minutes):
-    task = load_task(task_name)
+def original_program(task_name, task, cases):
+    """Build the original, once, and return the path of its program."""
+    def make(path):
+        make_original(task, os.path.join(path, "tree"))
+        errors = check.build(cases, os.path.join(path, "tree"))
+        if errors:
+            raise RuntimeError("the original does not build:\n" + errors[-3000:])
+    return os.path.join(cached("original-" + task_name, make), "tree", cases.PROGRAM)
+
+
+def prepare_cases(task_name, task, cases, kind, directory):
+    dropped = check.prepare(cases, kind, original_program(task_name, task, cases), directory)
+    if dropped:
+        print(f"left out {len(dropped)} cases that vary or time out: {' '.join(dropped)}", file=sys.stderr)
+
+
+def setup(task_name, arm, directory, minutes):
+    task, cases = load_task(task_name), load_cases(task_name)
     directory = os.path.abspath(directory)
     workspace, tools = os.path.join(directory, "workspace"), os.path.join(directory, "tools")
     os.makedirs(tools)
@@ -112,93 +119,74 @@ def setup(task_name, arm, directory, context_budget, minutes):
     git(workspace, "config", "user.email", "bench@example.invalid")
     git(workspace, "add", "-A", "-f")
     git(workspace, "commit", "-qm", "original")
-    if arm != "raw":
-        shutil.copy(os.path.join(BOILER_DIR, "boil"), tools)
-    if arm == "boil_dev":
-        copy_boiler(os.path.join(tools, "boiler"))
-    if arm == "guided":
-        for path in ("bench/valid.py", "bench/size.py", "tests/subset_rule.py"):
-            shutil.copy(os.path.join(BOILER_DIR, path), tools)
-        settings = {k: task[k] for k in ("protected", "vendored", "test_command", "c_like", "hash_like") if k in task}
-        with open(os.path.join(tools, "valid.json"), "w") as f:
-            json.dump({"workspace": workspace, **settings}, f)
+    for path in ("bench/check.py", "bench/valid.py", "bench/size.py", "bench/time_left.py", "tests/subset_rule.py",
+                 f"bench/tasks/{task_name}/cases.py") + (("boil",) if arm == "boil" else ()):
+        shutil.copy(os.path.join(BOILER_DIR, path), tools)
+    with open(os.path.join(tools, "valid.json"), "w") as f:
+        json.dump({"workspace": workspace, **{k: task[k] for k in ("vendored", "c_like", "hash_like") if k in task}}, f)
+    with open(os.path.join(directory, "minutes"), "w") as f:
+        f.write(str(minutes))
+    prepare_cases(task_name, task, cases, "check", tools)
 
     def read(name):
         with open(os.path.join(BENCH_DIR, name)) as f:
-            return f.read()
+            return f.read().strip()
 
     def bullets(items):
         return "\n".join("- " + item for item in items)
 
-    limits, stopping = read("prompt_limited.md" if context_budget else "prompt_unlimited.md").split("\n----\n")
-    prompt = read("prompt.md").replace("{limits}", limits.strip()).replace("{stopping}", stopping.strip())
-    if not context_budget:
-        for old, new in {"Only the last commit on the branch you start on is scored.": "Commits on the branch you start on are scored.",
-                         "Stop while you still have budget, with": "Stop in good time, with"}.items():
-            assert old in prompt
-            prompt = prompt.replace(old, new)
-    prompt = prompt.replace("{arm_instructions}", read(f"prompt_{arm}.md").strip())
-    prompt = prompt.replace("{boil_guide}", read("prompt_boil.md").strip())
+    prompt = read("prompt.md")
+    if arm != "control":
+        prompt += "\n\n" + read("prompt_advice.md")
+    if arm == "boil":
+        prompt += "\n\n" + read("prompt_boil.md")
+    vendored = sorted({p.split("/")[0] for p in task["vendored"]})
     for key, value in {
         "workspace": workspace,
         "tools": tools,
         "features": bullets(task["features"]),
         "not_needed": bullets(task["not_needed"]),
-        "protected": ", ".join(f"`{p}`" for p in task["protected"]),
-        "keep": ",".join(task["protected"] + sorted({p.split("/")[0] for p in task["vendored"]})),
+        "keep": " --keep " + ",".join(vendored) if vendored else "",
         "vendored": ", ".join(f"`{p}`" for p in task["vendored"]) or "vendored code",
-        "test_command": task["test_command"],
-        "context_budget": f"{context_budget:,}",
+        "count": str(len(os.listdir(os.path.join(tools, "cases")))),
         "minutes": str(minutes),
     }.items():
         prompt = prompt.replace("{" + key + "}", value)
     with open(os.path.join(directory, "prompt.md"), "w") as f:
-        f.write(prompt)
+        f.write(prompt + "\n")
     return prompt
 
 
-def score(task_name, directory, before=None, commit=None, more=False):
-    """Score a commit, or the last one before a time. more: run many more random hidden tests."""
-    task = load_task(task_name)
+def start(directory):
+    with open(os.path.join(directory, "minutes")) as f:
+        clock = {"start": time.time(), "minutes": int(f.read())}
+    with open(os.path.join(directory, "tools", "clock.json"), "w") as f:
+        json.dump(clock, f)
+
+
+def score(task_name, directory, commit="HEAD"):
+    """Score a commit: the rules, the cases the agent had, and others of the same kinds."""
+    task, cases = load_task(task_name), load_cases(task_name)
     workspace = os.path.join(directory, "workspace")
-    if not commit:
-        find = ["git", "rev-list", "-1"] + ([f"--before={int(before)}"] if before else []) + ["HEAD"]
-        commit = subprocess.run(find, cwd=workspace, check=True, capture_output=True, text=True).stdout.strip()
-
+    result = {"commit": subprocess.check_output(["git", "rev-parse", commit], cwd=workspace, text=True).strip()}
+    original = cached("source-" + task_name, lambda path: make_original(task, os.path.join(path, "tree")))
     with tempfile.TemporaryDirectory(prefix="bench_") as tmp:
-        original, submission = os.path.join(tmp, "original"), os.path.join(tmp, "submission")
-        make_original(task, original)
+        submission, archive = os.path.join(tmp, "submission"), os.path.join(tmp, "submission.tar")
         os.makedirs(submission)
-        archive = os.path.join(tmp, "submission.tar")
-        git(workspace, "archive", "-o", archive, commit)
+        git(workspace, "archive", "-o", archive, result["commit"])
         subprocess.run(["tar", "xf", archive, "-C", submission], check=True)
-
-        violations = find_problems(original, submission, task["protected"])
-        size, original_size = measure(submission, task), measure(original, task)
-
-        # Test with the real test files even if the agent changed them.
-        for path in task["protected"]:
-            os.makedirs(os.path.dirname(os.path.join(submission, path)), exist_ok=True)
-            shutil.copy(os.path.join(original, path), os.path.join(submission, path))
-        visible = subprocess.run(["timeout", "-k", "5", "600", "sh", "-c", task["test_command"]],
-                                 cwd=submission, capture_output=True, text=True)
-        hidden = subprocess.run(
-            [sys.executable, os.path.join(BOILER_DIR, task["hidden_tests"]),
-             reference(task_name, task), submission]
-            + (task["more_hidden_tests"] if more else []),
-            capture_output=True, text=True, timeout=1800)
-        if hidden.returncode != 0:
-            raise RuntimeError("hidden tests crashed:\n" + hidden.stderr)
-
-    return {
-        "commit": commit,
-        "valid": not violations and visible.returncode == 0,
-        "violations": violations,
-        "visible_tests_pass": visible.returncode == 0,
-        "hidden_tests": json.loads(hidden.stdout),
-        "size": size,
-        "original_size": original_size,
-    }
+        result["violations"] = check_tree(os.path.join(original, "tree"), submission)
+        result["size"] = measure(submission, task)
+        errors = check.build(cases, submission)
+        for kind in ("check", "held"):
+            at = cached(f"{kind}-{task_name}", lambda path: prepare_cases(task_name, task, cases, kind, path))
+            if errors:
+                result[kind] = {"passed": 0, "total": len(os.listdir(os.path.join(at, "cases"))), "failures": ["build failed: " + errors[-500:]]}
+            else:
+                total, failures = check.compare(cases, os.path.join(submission, cases.PROGRAM), at)
+                result[kind] = {"passed": total - len(failures), "total": total, "failures": [name for name, _, _ in failures]}
+    result["good"] = not result["violations"] and all(result[k]["passed"] == result[k]["total"] for k in ("check", "held"))
+    return result
 
 
 def read_steps(transcript):
@@ -290,7 +278,7 @@ def read_costs(transcript):
             for when, usage in replies.values()]
 
 
-def history(task_name, directory, transcript, minutes, more):
+def history(task_name, directory, transcript, minutes):
     """Score every commit made in time."""
     costs = read_costs(transcript)
     start = min(when for when, _ in costs)
@@ -302,16 +290,15 @@ def history(task_name, directory, transcript, minutes, more):
         elapsed = max(0, int(when) - start) / 60 if n else 0
         if elapsed > minutes:
             break
-        result = score(task_name, directory, commit=commit, more=more)
-        hidden = result["hidden_tests"]
+        result = score(task_name, directory, commit)
         points.append({
             "commit": commit[:10], "message": message, "minutes": round(elapsed, 1),
             "cost": round(sum(c for w, c in costs if w <= int(when))) if n else 0,
-            "lines": result["size"]["lines"], "files": result["size"]["files"],
-            "valid": result["valid"], "violations": result["violations"][:5],
-            "passed": hidden["passed"], "total": hidden["total"], "failures": hidden["failures"],
+            "lines": result["size"]["lines"], "files": result["size"]["files"], "good": result["good"],
+            "violations": result["violations"][:5], "check": result["check"], "held": result["held"],
         })
-        print(json.dumps({k: v for k, v in points[-1].items() if k != "failures"}), file=sys.stderr, flush=True)
+        print(json.dumps({k: v for k, v in points[-1].items() if k not in ("check", "held")}
+                         | {k: f"{points[-1][k]['passed']}/{points[-1][k]['total']}" for k in ("check", "held")}), file=sys.stderr, flush=True)
     last = max(when for when, _ in costs)
     return {"task": task_name, "points": points, "minutes": round((last - start) / 60, 1),
             "cost": round(sum(c for _, c in costs))}
@@ -325,28 +312,19 @@ def print_calls(transcript, width):
               f"{tool}: {' '.join(text.split())[:width]}")
 
 
-def limit_time(transcript, minutes, context_budget):
-    """When the agent ran out of time or context, whichever came first."""
-    steps, _, info = read_steps(transcript)
-    limit = info["start"] + minutes * 60
-    return min([limit] + [when for when, used in steps if used > context_budget])
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     p = commands.add_parser("setup")
     p.add_argument("task")
-    p.add_argument("arm", choices=["raw", "boil", "boil_dev", "guided"])
+    p.add_argument("arm", choices=["control", "advice", "boil"])
     p.add_argument("dir")
-    p.add_argument("--context-budget", type=int, default=100_000, help="0 for no limit")
-    p.add_argument("--minutes", type=int, default=30)
+    p.add_argument("--minutes", type=int, default=15)
+    p = commands.add_parser("start")
+    p.add_argument("dir")
     p = commands.add_parser("score")
     p.add_argument("task")
     p.add_argument("dir")
-    p.add_argument("--transcript", help="score the last commit made within the limits below")
-    p.add_argument("--context-budget", type=int, default=100_000)
-    p.add_argument("--minutes", type=float, default=30)
     p = commands.add_parser("audit")
     p.add_argument("transcript")
     p = commands.add_parser("calls")
@@ -356,19 +334,17 @@ def main():
     p.add_argument("task")
     p.add_argument("dir")
     p.add_argument("transcript")
-    p.add_argument("--minutes", type=float, default=60)
-    p.add_argument("--more", action="store_true", help="run the task's larger set of hidden tests")
+    p.add_argument("--minutes", type=float, default=15)
     args = parser.parse_args()
 
     if args.command == "setup":
-        print(setup(args.task, args.arm, args.dir, args.context_budget, args.minutes))
+        print(setup(args.task, args.arm, args.dir, args.minutes))
+    elif args.command == "start":
+        start(args.dir)
     elif args.command == "score":
-        before = None
-        if args.transcript:
-            before = limit_time(args.transcript, args.minutes, args.context_budget)
-        print(json.dumps(score(args.task, args.dir, before), indent=2))
+        print(json.dumps(score(args.task, args.dir), indent=2))
     elif args.command == "history":
-        print(json.dumps(history(args.task, args.dir, args.transcript, args.minutes, args.more), indent=1))
+        print(json.dumps(history(args.task, args.dir, args.transcript, args.minutes), indent=1))
     elif args.command == "audit":
         print(json.dumps(audit(args.transcript), indent=2))
     else:

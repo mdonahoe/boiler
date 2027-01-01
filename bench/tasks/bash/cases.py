@@ -1,6 +1,14 @@
-"""Shell snippets that both the visible and hidden tests use."""
+"""Cases for the bash task: short scripts, each run with -c and from a file, and random ones."""
 
-VISIBLE = {
+import os
+import random
+
+PROGRAM = "bash"
+BUILD = ["make", "-j4", "bash"]
+MESSAGES = "any"
+COPY = True
+
+FIXED = {
     "echo": "echo hello world; echo -n a; echo b",
     "printf": r"printf '%s-%d-%05.2f\n' x 42 3.14159",
     "variables": 'a=1; b="two words"; echo "$a $b"; echo ${b}; unset a; echo "[$a]"',
@@ -31,9 +39,6 @@ VISIBLE = {
     "not found": "nosuchcommand_xyz; echo $?",
     "eval": 'c="echo evaluated"; eval "$c"; echo a; . ./lib.sh; echo $fromlib',
     "background": "sleep 0.1 & wait; echo waited",
-}
-
-HIDDEN = {
     "echo escapes": r"echo -e 'a\tb\nc'; echo 'a\tb'",
     "printf reuse": r"printf '%s,' a b c; printf '\n%x %o %c %%\n' 255 8 zed; printf '%-5s|%5s|\n' ab cd",
     "printf var": "printf -v out '%03d' 7; echo $out",
@@ -127,3 +132,122 @@ HIDDEN = {
     "until break": "n=0; until false; do n=$((n+1)); [ $n = 3 ] && break; done; echo $n",
     "pwd": "cd /usr/../usr; pwd; cd /; pwd",
 }
+
+
+class Script:
+    """Writes a random script that uses the listed features."""
+
+    def __init__(self, rng):
+        self.rng = rng
+        self.names = ["a", "b", "c", "v"]
+        self.loops = 0
+
+    def pick(self, *options):
+        return self.rng.choice(options)
+
+    def name(self):
+        return self.rng.choice(self.names)
+
+    def literal(self):
+        return self.pick("x", "foo", "a.b.c", "two words", "", "/usr/lib/x.so", "*", "-n", "A B  C", "1:2:3", "~", str(self.rng.randrange(-50, 500)))
+
+    def number(self, depth=0):
+        if depth > 2 or self.rng.random() < 0.3:
+            return self.pick(str(self.rng.randrange(100)), "n", "$n", "m", "0x1f", "010")
+        left, right = self.number(depth + 1), self.number(depth + 1)
+        return self.pick(f"{left}{self.pick('+', '-', '*', '<', '>=', '==', '!=', '&&', '||', '&', '|', '^', '<<1+')}{right}",
+                         f"({left} + {right})", f"{left} ? {right} : 3", f"-{left.lstrip('-')}", f"!{left}", f"{left} / 7", f"{left} % 5", "n++", "m -= 2", f"n = {left}")
+
+    def word(self, depth=0):
+        """Something that expands to text, quoted or not."""
+        v = self.name()
+        text = self.pick(
+            f"${v}", f"${{{v}}}", f"${{{v}:-{self.pick('def', 'd e', '$n')}}}", f"${{{v}-none}}", f"${{{v}:+set}}", f"${{#{v}}}",
+            f"${{{v}#{self.pick('?', '*.', 'f', '[a-m]', '* ')}}}", f"${{{v}##{self.pick('*.', '*/', '*:')}}}",
+            f"${{{v}%{self.pick('.*', '?', '/*', ' *')}}}", f"${{{v}%%{self.pick('.*', ':*')}}}",
+            "$?", "$#", "$1", "$n", "$((" + self.number() + "))", "lit", "'single $a'",
+            f"$({self.simple(depth + 1)})" if depth < 2 else "$m", f"`echo ${v}`" if depth == 0 else "q")
+        if text.startswith("'") or self.rng.random() < 0.35:
+            return text
+        return f'"{self.pick("", "<", "p ")}{text}{self.pick("", ">", " $b")}"'
+
+    def simple(self, depth=0):
+        """One simple command."""
+        w = lambda: self.word(depth)
+        return self.pick(
+            lambda: f"echo {w()} {w()}", lambda: f"echo {w()}", lambda: f"echo {w()} {w()} {w()}",
+            lambda: f"printf '{self.pick('[%s]', '%s,', '%5s|', '%-6s|', '%.2s;')}' {w()} {w()}; echo",
+            lambda: f"printf '{self.pick('%d', '%03d', '%x', '%o', '%+d')}\\n' {self.rng.randrange(-99, 999)}",
+            lambda: f"{self.name()}={w()}", lambda: f"{self.name()}='{self.literal()}'", lambda: f"n=$(({self.number()}))", lambda: f"((n = {self.number()}))",
+            lambda: f"let 'm = {self.number()}'", lambda: f"set -- {w()} {w()}; echo $# \"$*\"", lambda: "shift; echo $#", lambda: f"unset {self.name()}",
+            lambda: f"echo {w()} | tr a-m A-M", lambda: f"echo {w()} {w()} | {{ read x y; echo \"$y/$x\"; }}", lambda: f"cat <<E\n{self.name()}=${self.name()} $((n+1))\nE",
+            lambda: f"cat <<'E'\nraw $a\nE", lambda: f"cat <<< {w()}", lambda: f"echo {w()} > out; cat out", lambda: f"echo {w()} >> log; cat < log",
+            lambda: f"touch {self.pick('f1 f2', 'g.c h.c', '.hid')}; echo {self.pick('f*', '*.c', '[a-h]*', '?1', '*')}", lambda: f"eval 'echo {w().replace(chr(39), '')}'",
+            lambda: f"export {self.name()}; sh -c 'echo ${self.name()}'", lambda: f"IFS=: read x y z <<< {w()}; echo \"$x,$y\"", lambda: f"echo {w()} 2>&1 >/dev/null; echo $?",
+            lambda: f"nosuch_cmd {w()} 2>/dev/null; echo $?", lambda: f"IFS={self.pick(':', '.', chr(39) + ' ' + chr(39))}", lambda: "true", lambda: "false",
+        )()
+
+    def test(self):
+        w = self.word
+        return self.pick(f"[ {w()} = {w()} ]", f"[ -n \"${self.name()}\" ]", f"test -z \"${self.name()}\"", f"[ $n -{self.pick('lt', 'ge', 'eq')} {self.rng.randrange(99)} ]",
+                         f"(( {self.number()} ))", "true", "false", "! false", f"[ -f {self.pick('lib.sh', 'none')} ]", f"echo {w()} | grep -q {self.pick('a', 'o', '1')}")
+
+    def statement(self, depth=0):
+        if depth >= 3 or self.rng.random() < 0.45:
+            return self.simple()
+        body = lambda: self.block(depth + 1)
+        self.loops += 1
+        i = f"i{self.loops}"
+        jump = self.pick("", "", f"[ ${i} = 2 ] && {self.pick('break', 'continue')}; ")
+        return self.pick(
+            lambda: f"if {self.test()}; then {body()}; elif {self.test()}; then {body()}; else {body()}; fi",
+            lambda: f"if {self.test()}; then {body()}; fi",
+            lambda: f"for {i} in 1 {self.word()} 2 {self.word()}; do {jump}echo \"{i}=${i}\"; {body()}; done",
+            lambda: f"for (({i}=0; {i}<{self.rng.randrange(4)}; {i}++)); do {jump}{body()}; done",
+            lambda: f"{i}=0; {self.pick(f'while [ ${i} -lt 3 ]', f'until [ ${i} = 3 ]')}; do {i}=$(({i}+1)); {jump}{body()}; done",
+            lambda: f"case {self.word()} in {self.pick('a*', '[0-9]*', chr(39) + '*' + chr(39))}) {body()};; {self.pick('*.c|f*', '??', chr(34) + chr(34))}) {body()};; *) {body()};; esac",
+            lambda: f"( {body()}; echo in $n ); echo out $n $?",
+            lambda: f"{{ {body()}; }} {self.pick('> out; cat out', '| cat', '2>&1', '| sort')}",
+            lambda: f"fn{i}() {{ local {self.name()}=loc; {body()}; return {self.rng.randrange(5)}; }}; fn{i} {self.word()} {self.word()}; echo r$?",
+            lambda: f"{self.test()} {self.pick('&&', '||')} {{ {body()}; }}", lambda: f"{{ {body()}; }} & wait $!; echo $?",
+            lambda: f"trap 'echo trapped $n' {self.pick('EXIT', 'USR1')}; kill -USR1 $$ 2>/dev/null; {body()}" if depth == 0 else self.simple(),
+            lambda: f"( exit {self.rng.randrange(9)} ) || echo failed $?",
+        )()
+
+    def block(self, depth):
+        # A here-document has to be followed by a new line, so always use those.
+        return "\n".join([""] + [self.statement(depth) for _ in range(self.rng.randrange(1, 3))] + [":"])
+
+    def script(self):
+        lines = [f"{v}='{self.literal()}'" for v in self.names] + [f"n={self.rng.randrange(9)} m=3"]
+        if self.rng.random() < 0.3:
+            lines.append("set -" + self.pick("e", "u", "f", "x"))
+        lines += [self.statement() for _ in range(self.rng.randrange(2, 7))]
+        text = "\n".join(lines)
+        if self.rng.random() < 0.06:  # a syntax error, somewhere
+            at = self.rng.randrange(len(text))
+            text = text[:at] + self.pick(")", "'", ";;", "fi", "}", "done") + text[at:]
+        return text
+
+
+def cases(kind):
+    if kind == "check":
+        for name, script in FIXED.items():
+            yield name, ("-c", script)
+            yield name + ", from a file", ("file", script)
+    rng = random.Random({"check": 21, "held": 1021}[kind])
+    for i in range(250):
+        yield f"random {i}", (rng.choice(["-c", "file"]), Script(rng).script())
+
+
+def write(path, case):
+    os.makedirs(os.path.join(path, "start"))
+    for name, text in {"how": case[0], "script.sh": case[1] + "\n", "start/lib.sh": "fromlib=yes\nlibfn() { echo lib $1; }\n"}.items():
+        with open(os.path.join(path, name), "w") as f:
+            f.write(text)
+
+
+def command(program, path):
+    script = os.path.join(path, "script.sh")
+    with open(os.path.join(path, "how")) as f, open(script) as g:
+        return [program, "-c", g.read()] if f.read() == "-c" else [program, "../script.sh"], os.path.join(path, "start")

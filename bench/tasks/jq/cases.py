@@ -1,19 +1,13 @@
-#!/usr/bin/env python3
-"""
-Hidden tests for the jq task: compares `jq .` from the original and submitted
-programs, on fixed cases and on random JSON, some of it damaged.
-
-Usage: hidden.py ORIGINAL_DIR SUBMISSION_DIR
-"""
+"""Cases for the jq task: `jq .` on fixed cases and on random JSON, some of it damaged."""
 
 import json
 import os
 import random
-import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-from test_format import build, run
+PROGRAM = "jq"
+BUILD = ["make", "-j4", "jq"]
+MESSAGES = "exact"
+COPY = False
 
 FIXED = [
     b"nan", b"[nan,-nan,NaN]", b"Infinity", b"-Infinity", b"1e1000", b"-1e1000", b"1e-1000", b"0.1e-6", b"1E400 2",
@@ -49,31 +43,25 @@ def value(rng, depth=0):
                                     for _ in range(rng.randrange(8))) + "}"
 
 
-def cases():
-    yield from FIXED
-    rng = random.Random(7)
-    for _ in range(150):
-        yield "\n".join(value(rng) for _ in range(rng.randrange(1, 5))).encode()
-    for _ in range(100):  # damaged
+def cases(kind):
+    if kind == "check":
+        for i, data in enumerate(FIXED + [b"", b'{"b":[1,2,{"c":null}],"a":{"x":true,"y":false},"e":[],"o":{}}']):
+            yield f"fixed {i}", data
+    rng = random.Random({"check": 7, "held": 1007}[kind])
+    for i in range(200):
+        yield f"random {i}", "\n".join(value(rng) for _ in range(rng.randrange(1, 5))).encode()
+    for i in range(150):
         data = bytearray(value(rng, 1).encode() * 2)
         for _ in range(rng.randrange(1, 4)):
             at = rng.randrange(len(data))
             data[at:at + rng.randrange(3)] = rng.choice([b"", b",", b'"', b"]", b"}", b"\\", b"\xff", b"0", b" "])
-        yield bytes(data)
+        yield f"damaged {i}", bytes(data)
 
 
-def main():
-    everything = list(cases())
-    programs = []
-    for directory in sys.argv[1:3]:
-        errors = build(os.path.abspath(directory))
-        if errors:
-            print(json.dumps({"passed": 0, "total": len(everything), "failures": ["build failed: " + errors[-500:]]}))
-            return
-        programs.append(os.path.join(os.path.abspath(directory), "jq"))
-    failures = [repr(data[:60]) for data in everything if run(programs[0], data) != run(programs[1], data)]
-    print(json.dumps({"passed": len(everything) - len(failures), "total": len(everything), "failures": failures}))
+def write(path, data):
+    with open(os.path.join(path, "input"), "wb") as f:
+        f.write(data)
 
 
-if __name__ == "__main__":
-    main()
+def command(program, path):
+    return [program, "."], path, os.path.join(path, "input")

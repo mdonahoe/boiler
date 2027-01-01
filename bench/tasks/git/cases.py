@@ -1,21 +1,69 @@
-#!/usr/bin/env python3
 """
-Hidden tests for the git task: compares `git log --oneline` from the original
-and submitted programs in many kinds of repository.
-
-Usage: hidden.py ORIGINAL_DIR SUBMISSION_DIR
+Cases for the git task: `git log --oneline` in many kinds of repository, which are made
+with the git installed on this machine.
 """
 
-import json
 import os
-import sys
-import tempfile
+import random
+import subprocess
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+PROGRAM = "git"
+BUILD = ["make", "-j4", "git"]
+MESSAGES = "any"
+COPY = False
 
-from test_log import build, history, log, make_example, system_git
+ENVIRONMENT = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_AUTHOR_DATE": "1700000000 +0000", "GIT_COMMITTER_DATE": "1700000000 +0000"}
+WORDS = "add fix remove update parser tree index cache test docs build merge read write path".split()
 
-MESSAGES = {
+
+def system_git(directory, *args, data=None):
+    """Run the machine's own git."""
+    result = subprocess.run(["git", "-c", "init.defaultBranch=main", "-c", "user.name=A", "-c",
+                             "user.email=a@example.invalid", *args], cwd=directory, input=data,
+                            env=ENVIRONMENT, capture_output=True, check=True)
+    return result.stdout.decode().strip()
+
+
+def history(seed, commits):
+    """A fast-import stream with branches, merges, and files that change a little."""
+    rng = random.Random(seed)
+    out, heads = [], []
+    lines = [f"line {i}" for i in range(200)]
+    for mark in range(1, commits + 1):
+        when = 1600000000 + mark * 3600 + rng.randrange(-20000, 20000)
+        message = " ".join(rng.choice(WORDS) for _ in range(rng.randrange(1, 9)))
+        if rng.random() < 0.3:
+            message += "\n\n" + " ".join(rng.choice(WORDS) for _ in range(20)) + "\n"
+        parents = []
+        if heads:
+            parents = [heads.pop(rng.randrange(len(heads)))]
+            while heads and rng.random() < 0.15:
+                parents.append(heads.pop(rng.randrange(len(heads))))
+            if mark < commits and rng.random() < 0.2:
+                heads.append(parents[0])
+        if mark == commits:
+            parents = (parents + heads)[:8]
+        lines[rng.randrange(len(lines))] = f"line {mark} {rng.random()}"
+        content = "\n".join(lines)
+        out.append(f"commit refs/heads/main\nmark :{mark}\n"
+                   f"committer A <a@example.invalid> {when} +0100\ndata {len(message)}\n{message}\n")
+        out += [("from" if i == 0 else "merge") + f" :{p}\n" for i, p in enumerate(parents)]
+        out.append(f"M 100644 inline src/file{mark % 7}.txt\ndata {len(content)}\n{content}\n\n")
+        heads.append(mark)
+    return "".join(out).encode()
+
+
+def make_example(directory, seed=1, commits=300):
+    """A packed repository with an example history."""
+    system_git(directory, "init", "-q")
+    system_git(directory, "-c", "fastimport.unpackLimit=1", "fast-import", "--quiet", "--force",
+               data=history(seed, commits))
+    system_git(directory, "reset", "-q", "--hard")
+    return directory
+
+
+SUBJECTS = {
     "empty": b"",
     "only newlines": b"\n\n\n",
     "leading blank lines": b"\n\n  first words\nsecond line\n\nbody\n",
@@ -44,10 +92,10 @@ def load(directory, stream, packed=False):
     return directory
 
 
-def cases():
+def fixed():
     """Yield (name, function), where the function fills a directory and returns
     where to run git."""
-    for name, message in MESSAGES.items():
+    for name, message in SUBJECTS.items():
         yield "message: " + name, lambda d, m=message: load(d, commit(m) + commit(b"next\n", mark=2, parents=[1]))
     latin = b"encoding ISO-8859-1\n"
     yield "message: latin-1", lambda d: load(d, commit(b"caf\xe9 cr\xe8me\n", extra=latin))
@@ -179,23 +227,67 @@ def cases():
     yield "outside a repository", lambda d: d
 
 
-def main():
-    everything = list(cases())
-    programs = []
-    for directory in sys.argv[1:3]:
-        errors = build(os.path.abspath(directory))
-        if errors:
-            print(json.dumps({"passed": 0, "total": len(everything), "failures": ["build failed: " + errors[-500:]]}))
-            return
-        programs.append(os.path.join(os.path.abspath(directory), "git"))
-    failures = []
-    for name, fill in everything:
-        with tempfile.TemporaryDirectory() as directory:
-            where = fill(directory)
-            if log(programs[0], where) != log(programs[1], where):
-                failures.append(name)
-    print(json.dumps({"passed": len(everything) - len(failures), "total": len(everything), "failures": failures}))
+def random_commits(rng, count):
+    """Commits with odd messages, dates, encodings and parents."""
+    stream = b""
+    for mark in range(1, count + 1):
+        message = b" ".join(rng.choice(WORDS).encode() for _ in range(rng.randrange(0, 12)))
+        for _ in range(rng.choice([0, 0, 1, 3])):
+            at = rng.randrange(len(message) + 1)
+            message = message[:at] + rng.choice([b"\n", b"\n\n", b"  ", b"\t", b"\xc3\xa9", b"\xff", b"\x01", b"\r\n", b"%h", "\u65e5".encode()]) + message[at:]
+        extra = rng.choice([b""] * 6 + [b"encoding ISO-8859-1\n", b"encoding UTF-8\n", b"encoding EUC-JP\n", b"encoding nonsense\n"])
+        when = f"{1600000000 + mark * 1000 + rng.randrange(-9000, 9000)} {rng.choice(['+0000', '-0730', '+1245'])}"
+        parents = [mark - 1] if mark > 1 else []
+        while len(parents) < min(4, mark - 1) and rng.random() < 0.2:
+            other = rng.randrange(1, mark)
+            if other not in parents:
+                parents.append(other)
+        stream += commit(message, when=when, extra=extra, mark=mark, parents=parents)
+    return stream
 
 
-if __name__ == "__main__":
-    main()
+def random_repository(seed):
+    def fill(d):
+        rng = random.Random(seed)
+        count = rng.choice([1, 3, 20, 100, 300])
+        load(d, random_commits(rng, count) if rng.randrange(2) else history(seed, count), packed=rng.randrange(2))
+        for step in rng.sample(["repack", "gc", "detach", "pack-refs", "branch", "later", "tag"], rng.randrange(4)):
+            if step == "repack":
+                system_git(d, "repack", "-dfq" if rng.randrange(2) else "-adfq", f"--depth={rng.choice([1, 10, 200])}")
+            elif step == "gc":
+                system_git(d, "gc", "-q")
+            elif step == "detach":
+                system_git(d, "update-ref", "--no-deref", "-d", "refs/heads/none")
+                system_git(d, "checkout", "-q", "-f", "--detach", "HEAD~1" if count > 1 else "HEAD")
+            elif step == "pack-refs":
+                system_git(d, "pack-refs", "--all")
+            elif step == "branch":
+                system_git(d, "symbolic-ref", "HEAD", "refs/heads/a/b-" + str(seed))
+                system_git(d, "update-ref", "HEAD", "refs/heads/main")
+            elif step == "later":
+                for i in range(rng.randrange(1, 4)):
+                    system_git(d, "commit", "-q", "--allow-empty", "-m", f"later {i}")
+            else:
+                system_git(d, "tag", "-a", "-m", "a tag", "v1")
+        return d
+    return fill
+
+
+def cases(kind):
+    if kind == "check":
+        yield from fixed()
+    first = {"check": 100, "held": 1100}[kind]
+    for seed in range(first, first + 60):
+        yield f"random {seed}", random_repository(seed)
+
+
+def write(path, fill):
+    repository = os.path.join(path, "repository")
+    os.makedirs(repository)
+    with open(os.path.join(path, "where"), "w") as f:
+        f.write(os.path.relpath(fill(repository), path))
+
+
+def command(program, path):
+    with open(os.path.join(path, "where")) as f:
+        return [program, "log", "--oneline"], os.path.join(path, f.read())

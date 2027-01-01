@@ -1,9 +1,8 @@
 {
   "source": "example_repos/tree-sitter/before",
-  "test_command": "python3 test_tree_print.py",
-  "protected": ["test_tree_print.py", "example.c", "example.py"],
-  "vendored": ["grammars/*"],
-  "hidden_tests": "bench/tasks/tree_sitter_hidden.py",
+  "vendored": [
+    "grammars/*"
+  ],
   "features": [
     "`make tree_print` builds the `tree_print` binary.",
     "`./tree_print FILE QUERY` parses a C (.c, .h) or Python (.py) file and prints the text of each captured node. Any valid tree-sitter query must keep working, on any C or Python file, including files with syntax errors.",

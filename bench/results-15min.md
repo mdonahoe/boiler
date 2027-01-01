@@ -1,0 +1,23 @@
+# Results: 15 minutes, five projects, three arms
+
+Written before the first run:
+
+- One run of each arm on each project: 15 runs, one at a time, in the order control, advice,
+  boil for the first project, then starting one arm later for each next project.
+- Every agent has the same functional check, edit check and clock. `advice` adds what worked
+  in earlier runs; `boil` adds that and the tool.
+- A run's result is its smallest good commit in 15 minutes: one that follows the rules and
+  passes every case it was given and every held one. Also reported: its last commit, cost,
+  and when it first got under some sizes.
+- The tool helps if `boil` has fewer lines than `advice` on at least four of the five. The
+  advice helps if `advice` has fewer than `control` on at least four.
+- Every run is reported. boil doesn't change until all runs are done.
+
+To keep in mind:
+
+- One run per cell, so a small difference means nothing.
+- boil has been used on all five projects while it was being built. While setting this up, a
+  trial on jq and git showed it stalling, and two stalls were fixed before the first run: one
+  needed function held up the removal of all others, and small off switches took most of the
+  time on a large project.
+- The advice was written from runs on some of these projects.

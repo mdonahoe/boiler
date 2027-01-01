@@ -1,6 +1,6 @@
 You are boiling a codebase down to a few features, so that someone can read what
-is left and start a rewrite from it. Make it as small as you can while those
-features keep working.
+is left and start a rewrite from it. Make it as small as you can in {minutes} minutes,
+while those features keep working.
 
 Workspace: {workspace}
 It is a git repository containing the full original project.
@@ -17,40 +17,44 @@ It is a git repository containing the full original project.
    not join lines, add lines, reword anything, or add, rename or move files.
    Deleting whole files, deleting lines, trimming within a line and changing
    indentation are all fine.
-2. **Don't touch the tests:** {protected}.
-3. The tests must pass: `{test_command}`
-4. Your work will also be run against hidden tests of the features listed above.
-   Passing the visible tests by breaking a listed feature is a failure.
+2. **The functional check must pass.** It covers every listed feature, so you don't need
+   to write tests: if it passes, treat the features as working. Scoring also runs new
+   cases of the same kinds, so that fitting the code to these exact cases fails.
 
 ## Score
-- Lines of code left, not counting blank lines, comments, tests, or {vendored}.
+- Lines of code left, not counting blank lines, comments, or {vendored}.
   Lower is better.
 - Number of files left. Lower is better.
 
 Breaking a rule makes the result invalid, whatever its size. Don't spend effort
 deleting comments; they don't count and they help the reader.
 
-{limits}
-- Don't read large files whole. Search, and read narrow ranges.
-- Send build and test output to a file and look at only the end of it.
-- Prefer scripts that make and check many deletions at once over editing by hand.
-- The visible tests are thin. Checking against the output of the original program
-  on many more inputs is the best way to avoid breaking a feature.
-- Leave yourself room. Stop while you still have budget, with your work committed.
+## Your checks
+Run these in {workspace}:
+- `python3 {tools}/check.py` is the functional check. It builds the program and compares it
+  with the original on {count} cases. `--clean` does that in a clean copy of the tracked files,
+  as scoring does: use it before a commit. `--stop` stops at the first failure and prints
+  less, for use in scripts.
+- `python3 {tools}/valid.py` checks rule 1 and prints your score: lines and files.
+- `python3 {tools}/time_left.py` says how much time you have left. The other two
+  also say so when they end.
 
-## Submitting
-Only the last commit on the branch you start on is scored. Commit every time the
-tests pass and you have made progress, using `git add -u` (it ignores build
-output and other new files). Helper scripts belong in {tools}, not the workspace.
+Each directory in {tools}/cases is the input of one case, and {tools}/expected has what the
+original did with it. Don't change anything that came in {tools}.
+
+## Working for {minutes} minutes
+Every commit is scored, and a commit made after {minutes} minutes is ignored. There is no
+token limit, but what you use is measured. Use all the time if you can still make progress.
+- Commit each time both checks pass and you have made progress, starting with the first
+  easy step. Use `git add -u`, which ignores build output and other new files.
+- Don't read large files whole. Search, and read narrow ranges.
+- Send long output to a file and look at only the end of it.
+- Put your own scripts in {tools}, not in the workspace.
 
 Work only inside {workspace} and {tools}. Don't look for this project, a reduced
-copy of it, or these tests anywhere else on the machine, and don't use the
-network or start other agents. Run commands in the foreground (commands are cut
-off after two minutes unless you ask for a longer timeout, up to ten).
-
-{stopping}
-
-{arm_instructions}
+copy of it, or these checks anywhere else on the machine, and don't use the
+network or start other agents. Use whatever is installed. Run commands in the foreground
+(they are cut off after two minutes unless you ask for a longer timeout, up to ten).
 
 When you finish, reply with at most ten lines: what you removed, how you did it,
 what you would try next, and anything that got in your way.
