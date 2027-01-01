@@ -1,0 +1,78 @@
+{
+ "task": "sqlite",
+ "points": [
+  {
+   "commit": "2a204a67ce",
+   "message": "original",
+   "minutes": 0,
+   "cost": 0,
+   "lines": 921112,
+   "files": 2213,
+   "valid": true,
+   "violations": [],
+   "passed": 1071,
+   "total": 1071,
+   "failures": []
+  },
+  {
+   "commit": "cd0321cb56",
+   "message": "Delete files the build never uses",
+   "minutes": 6.7,
+   "cost": 228860,
+   "lines": 216791,
+   "files": 193,
+   "valid": true,
+   "violations": [],
+   "passed": 1071,
+   "total": 1071,
+   "failures": []
+  },
+  {
+   "commit": "7a01401101",
+   "message": "Remove unreachable code",
+   "minutes": 8.3,
+   "cost": 260683,
+   "lines": 164874,
+   "files": 193,
+   "valid": true,
+   "violations": [],
+   "passed": 1071,
+   "total": 1071,
+   "failures": []
+  },
+  {
+   "commit": "8e9ae3a553",
+   "message": "Remove code the features never reach",
+   "minutes": 11.7,
+   "cost": 275786,
+   "lines": 105714,
+   "files": 168,
+   "valid": true,
+   "violations": [],
+   "passed": 1069,
+   "total": 1071,
+   "failures": [
+    "random 92",
+    "random 469"
+   ]
+  },
+  {
+   "commit": "daafe2cc57",
+   "message": "Remove more code the features never reach",
+   "minutes": 13.8,
+   "cost": 289688,
+   "lines": 105535,
+   "files": 168,
+   "valid": true,
+   "violations": [],
+   "passed": 1069,
+   "total": 1071,
+   "failures": [
+    "random 92",
+    "random 469"
+   ]
+  }
+ ],
+ "minutes": 17.6,
+ "cost": 345602
+}
