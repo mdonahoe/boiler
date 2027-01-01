@@ -15,6 +15,7 @@ arm gets the same checks. See README.md.
 
 import argparse
 import datetime
+import fcntl
 import importlib.util
 import json
 import os
@@ -82,13 +83,21 @@ def load_cases(task_name):
 
 
 def cached(name, make):
-    """Return a directory in the cache, which make(path) fills the first time."""
+    """
+    Return a directory in the cache, which make(path) fills the first time.
+
+    It is made where it stays, as some cases hold absolute paths. A file beside it says that it
+    is complete.
+    """
     path = os.path.join(CACHE_DIR, name)
-    if not os.path.isdir(path):
-        os.makedirs(CACHE_DIR, exist_ok=True)
-        fresh = tempfile.mkdtemp(prefix=name + "_", dir=CACHE_DIR)
-        make(fresh)
-        os.rename(fresh, path)
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    with open(path + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not os.path.exists(path + ".done"):
+            shutil.rmtree(path, ignore_errors=True)
+            os.makedirs(path)
+            make(path)
+            open(path + ".done", "w").close()
     return path
 
 

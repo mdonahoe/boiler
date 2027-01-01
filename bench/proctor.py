@@ -148,6 +148,8 @@ def before(args):
     with open(os.path.join(directory, "start.py"), "w") as f:
         f.write(START.replace("MINUTES", str(args.minutes)))
     shutil.rmtree(os.path.join(bench.CACHE_DIR, "held-" + args.task), ignore_errors=True)
+    if os.path.exists(done := os.path.join(bench.CACHE_DIR, f"held-{args.task}.done")):
+        os.remove(done)
     step("waiting for the machine to be idle")
     wait_until_idle()
     if copy:

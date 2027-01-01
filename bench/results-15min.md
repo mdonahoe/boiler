@@ -32,3 +32,8 @@ of reduced bash running, which took up much of the processor for most of it. The
 15 seconds into run 11. The new run replaces the old one whichever is better. The tree-sitter and
 jq analyses overlapped with run 9 (bash, advice) but left nothing running. No more analyses will
 run during a timed run.
+
+Fixed after run 12, before scoring anything: scoring made its cases in a temporary folder and then
+renamed it, but two git cases (a linked worktree and a shared object store) hold absolute paths.
+They then failed for every version, the original included. Agents' own copies of the cases were
+always made in place, so no run was affected.
