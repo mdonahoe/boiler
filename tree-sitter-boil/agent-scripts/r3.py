@@ -1,0 +1,5 @@
+exec(open('/tmp/claude-0/s/458575124780/scratchpad/k/tree-sitter-boil/tools/r2.py').read().split("p=rd('parser.c')")[0])
+o=O('query.c');q=rd('query.c')
+q=ins(q,'            length\n          );\n','          if (!field_id) {\n            stream->input = field_name;\n            return TSQueryErrorField;\n          }\n',frm='uint16_t negated_field_count = 0;')
+q=ins(q,'            if (child_is_immediate) {\n','              if (last_child_step_index == 0) {\n                return TSQueryErrorSyntax;\n              }\n')
+wr('query.c',q)

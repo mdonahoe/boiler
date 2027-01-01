@@ -12,11 +12,13 @@ Each folder is one run, named after the project and what the agent had:
 In each:
 - `reduced.tar.gz`: the project as the agent last committed it
 - `run.json`: lines and files at each commit, minutes since the start, and tokens used
+- `agent-scripts/`: the helper scripts the agent wrote, in their last version. Most expect paths on the
+  machine they ran on. Short ones run straight from the command line weren't kept.
 - `original-licenses/`: license files that the reduced copy no longer has
 
 These are modified copies: nearly all the code was removed, and features, error handling and
 memory clean-up are missing. Don't use them in place of the originals. `source` and `version` in
-`run.json` say where each came from. tree-sitter's is the copy kept in this repository. Each
+`run.json` say where each came from. tree-sitter's and bash's are the copies kept in this repository. Each
 project stays under its own license.
 
 Nothing here has been scored on the hidden cases yet. `git-control` is void and will be run again:

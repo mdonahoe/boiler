@@ -1,0 +1,5 @@
+exec(open('/tmp/claude-0/s/458575124780/scratchpad/k/tree-sitter-boil/tools/r2.py').read().split("p=rd('parser.c')")[0])
+q=rd('query.c')
+q=q.replace('  array_delete(&non_rooted_pattern_start_steps);\nsupertype_cleanup:\n','supertype_cleanup:\n  array_delete(&non_rooted_pattern_start_steps);\n')
+q=q.replace('               if (skipped_wildcard_step','               if (skipped_wildcard_step')
+wr('query.c',q)
