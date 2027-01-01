@@ -5,11 +5,15 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -23,7 +27,9 @@ type session struct {
 	SameAs  string
 	Needed  []string // names not to suggest again
 
-	Expected string // what the command printed at SameAs, when last run
+	Expected  string        // what the command printed at SameAs, when last run
+	CheckTime time.Duration // how long a clean check takes
+	Learned   []string      // names that look unused but are needed
 }
 
 func gitPath(name string) (root, path string, err error) {
@@ -61,14 +67,16 @@ func (s *session) save() error {
 }
 
 // remember stores the settings of a --minimize run for later commands.
-func remember(opts Options) error {
+func remember(opts Options) (*session, error) {
 	s, err := loadSession()
 	if err != nil {
 		s = &session{}
 	}
+	if s.SameAs != opts.SameAs || strings.Join(s.Command, "\x00") != strings.Join(opts.Command, "\x00") {
+		s.Expected = ""
+	}
 	s.Command, s.Keep, s.SameAs = opts.Command, opts.Keep, opts.SameAs
-	s.Expected = ""
-	return s.save()
+	return s, s.save()
 }
 
 // resume loads the files as they are now, with the remembered settings.
@@ -89,6 +97,11 @@ func resume() (*minimizer, *session, error) {
 		timeout:  2 * time.Minute,
 		current:  &state{gone: map[string]bool{}, dead: map[string][]bool{}},
 		failed:   map[string]bool{},
+		learned:  map[string]bool{},
+		started:  time.Now(),
+	}
+	for _, name := range s.Learned {
+		m.learned[name] = true
 	}
 	m.confirmed = m.current
 	return m, s, m.load()
@@ -118,17 +131,18 @@ func Suggest() error {
 }
 
 // Cut deletes names (or files), the statements that use them, and everything
-// that only they needed. Nothing changes unless the check still passes.
-func Cut(names []string) error {
+// that only they needed, as far as the check still passes. Names that break it
+// are set aside and the rest go ahead. It stops after limit.
+func Cut(names []string, limit time.Duration) error {
 	m, s, err := resume()
 	if err != nil {
 		return err
 	}
 	started := time.Now()
-	step := func(name string) {
-		if os.Getenv("BOIL_VERBOSE") != "" {
-			fmt.Printf("%s: %.1fs so far\n", name, time.Since(started).Seconds())
-		}
+	m.deadline = started.Add(limit)
+	m.quick = true
+	step := func(format string, args ...any) {
+		fmt.Printf("%4.0fs  %s\n", time.Since(started).Seconds(), fmt.Sprintf(format, args...))
 	}
 	cache, err := m.cacheDir()
 	if err != nil {
@@ -137,7 +151,8 @@ func Cut(names []string) error {
 	if m.env, err = installShims(cache); err != nil {
 		return err
 	}
-	fresh := s.Expected == "" // whether the original was run just now
+	defer m.saveOnSignal()()
+	fresh := false // whether the original was run just now
 	record := func() error {
 		if err := m.recordExpected(); err != nil {
 			return err
@@ -146,14 +161,15 @@ func Cut(names []string) error {
 		return s.save()
 	}
 	if m.opts.SameAs != "" {
-		if fresh {
+		if s.Expected == "" {
 			if err := record(); err != nil {
 				return err
 			}
 		}
 		m.expected = &s.Expected
 	}
-	step("expected output")
+	// Leave time for the clean checks at the end.
+	m.deadline = m.deadline.Add(-min(2*s.CheckTime, limit/3))
 	before, beforeFiles := m.size(m.current)
 	w, err := m.newWorker(m.current)
 	if err != nil {
@@ -161,79 +177,229 @@ func Cut(names []string) error {
 	}
 	defer w.close()
 
-	// What already looks unused was tried by earlier runs and turned out to matter.
-	known := map[string]bool{}
-	for _, sp := range m.deadUnits(nil) {
-		for name := range m.definedIn(sp) {
-			known[name] = true
-		}
-	}
-	attempt := func(names []string) (bool, string) {
+	attempt := func(names []string) (bool, string, candidate) {
 		c, err := m.cutting(names)
 		if err != nil {
-			return false, err.Error()
+			return false, err.Error(), c
 		}
-		ok, output := m.tryGrowing(w, c)
+		ok, output, grown := m.tryGrowing(w, c)
 		if !ok && !fresh && m.expected != nil && strings.Contains(output, differs) {
 			// The check itself may have changed since the original was run.
 			old := s.Expected
 			if err := record(); err != nil {
-				return false, err.Error()
+				return false, err.Error(), c
 			}
 			if *m.expected != old {
-				ok, output = m.tryGrowing(w, c)
+				ok, output, grown = m.tryGrowing(w, c)
 			}
 		}
-		return ok, output
+		return ok, output, grown
 	}
-	var done []string
-	ok, output := attempt(names)
-	if ok {
-		done = names
-	} else if len(names) > 1 {
-		for _, name := range names {
-			if m.expired() || m.runErr != nil {
-				fmt.Printf("%s: not tried, out of time\n", name)
-			} else if one, why := attempt([]string{name}); one {
-				ok = true
-				done = append(done, name)
-			} else {
-				fmt.Printf("Could not cut %s:\n%s\n", name, summarize(why))
+
+	var unknown, done, late []string
+	refused := map[string]string{}
+	var known []string
+	seen, used := map[string]bool{}, map[string]bool{}
+	for _, path := range m.paths {
+		if f := m.files[path]; f.lines != nil && !f.keep && !isDoc(path) && !isMakefile(path) {
+			for i := range f.lines {
+				for _, word := range f.wordsAt(i) {
+					used[word] = true
+				}
 			}
 		}
-		if !ok {
-			return fmt.Errorf("nothing was changed")
+	}
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		if f := m.files[filepath.Clean(name)]; f == nil && !used[name] {
+			unknown = append(unknown, name)
+			refused[name] = "  nothing here is called that"
+		} else {
+			known = append(known, name)
 		}
 	}
-	step("cut")
-	if ok {
-		m.dropDead([]*worker{w}, known)
-		step("unused code")
+	// Deletes what only the names cut so far needed, and makes sure of it.
+	tidy := func() {
+		if len(m.pending) == 0 {
+			return
+		}
+		m.dropDead([]*worker{w})
+		m.dropUnlinked([]*worker{w})
+		lines, _ := m.size(m.current)
+		step("removed what only they needed: %d lines left", lines)
 		m.confirm()
-		step("clean check")
+		step("checked with a clean build")
 	}
+	groups := [][]string{known}
+	for len(groups) > 0 && m.runErr == nil {
+		group := groups[0]
+		groups = groups[1:]
+		if len(group) == 0 {
+			continue
+		}
+		if m.expired() {
+			late = append(late, group...)
+			continue
+		}
+		ok, output, c := attempt(group)
+		switch {
+		case ok:
+			done = append(done, group...)
+			lines, _ := m.size(m.current)
+			step("cut %s: %d lines left", few(group), lines)
+			if len(done) == len(group) {
+				tidy() // the first group is the largest, so get that safe before going on
+			}
+		case m.expired():
+			late = append(late, group...)
+		case len(group) == 1:
+			refused[group[0]] = summarize(output)
+			step("cannot cut %s", group[0])
+		default:
+			bad := m.blame(w, c, output)
+			var guilty, rest []string
+			for _, name := range group {
+				if bad[name] {
+					guilty = append(guilty, name)
+				} else {
+					rest = append(rest, name)
+				}
+			}
+			if len(guilty) == 0 || len(rest) == 0 {
+				guilty, rest = group[len(group)/2:], group[:len(group)/2]
+			}
+			step("%d names together break the check; trying without %s", len(group), few(guilty))
+			groups = append([][]string{rest}, append(groups, guilty)...)
+		}
+	}
+	tidy()
 	if m.runErr != nil {
 		return m.runErr
 	}
+	for i, name := range names {
+		if why := refused[strings.TrimSpace(name)]; why != "" && len(unknown) < len(names) {
+			if i < 5 || len(refused) <= 5 {
+				fmt.Printf("Could not cut %s:\n%s\n", name, why)
+			} else {
+				fmt.Printf("Could not cut %s\n", name)
+			}
+		}
+	}
+	if len(late) > 0 {
+		fmt.Printf("Out of time for %s. Run --cut again with those, or allow more --time.\n", strings.Join(late, ","))
+	}
 	after, afterFiles := m.size(m.current)
 	if after == before && afterFiles == beforeFiles {
-		if ok {
-			output = "it only passed with leftovers from an earlier build, or with other compiler flags"
+		why := "nothing was changed"
+		switch {
+		case len(unknown) == len(names):
+			why = "nothing here is called " + strings.Join(names, ", ") + ". Nothing was changed"
+		case len(done) > 0:
+			why = "it only passed with leftovers from an earlier build, or with other compiler flags. Nothing was changed"
 		}
-		return fmt.Errorf("could not cut %s. Nothing was changed. The check said:\n%s",
-			strings.Join(names, ", "), summarize(output))
+		return fmt.Errorf("%s", why)
 	}
 	if err := m.writeBack(); err != nil {
 		return err
 	}
 	fmt.Printf("Cut %s: %d lines and %d files gone, %d lines in %d files left.\n",
-		strings.Join(done, ", "), before-after, beforeFiles-afterFiles, after, afterFiles)
+		few(done), before-after, beforeFiles-afterFiles, after, afterFiles)
+	s.Learned = nil
+	for name := range m.learned {
+		s.Learned = append(s.Learned, name)
+	}
+	sort.Strings(s.Learned)
+	if err := s.save(); err != nil {
+		return err
+	}
 	m, s, err = resume()
 	if err != nil {
 		return err
 	}
 	m.suggest(s)
 	return nil
+}
+
+// few shortens a list of names for printing.
+func few(names []string) string {
+	if len(names) <= 6 {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:5], ", "), len(names)-5)
+}
+
+// saveOnSignal keeps the confirmed deletions if boil is interrupted, for
+// instance by a caller's own time limit. The result turns it off again.
+func (m *minimizer) saveOnSignal() func() {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	go func() {
+		if _, ok := <-signals; !ok {
+			return
+		}
+		m.mu.Lock() // held until exit, so that nothing else changes
+		err := m.writeBack()
+		for _, dir := range m.scratch {
+			os.RemoveAll(dir)
+		}
+		lines, files := m.size(m.confirmed)
+		fmt.Printf("Interrupted. Kept what was already checked: %d lines in %d files left.\n", lines, files)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(1)
+	}()
+	return func() { signal.Stop(signals); close(signals) }
+}
+
+var errorPlaceRe = regexp.MustCompile(`(?m)^([^\s:]+):(\d+):\d+: (?:fatal )?error:.*`)
+
+// blame works out which requested names the errors come from: those whose
+// deletion took away something that an error names, or that changed the function
+// an error is in.
+func (m *minimizer) blame(w *worker, c candidate, output string) map[string]bool {
+	guilty := map[string]bool{}
+	accuse := func(sp span) {
+		for _, name := range sp.causes {
+			guilty[name] = true
+		}
+	}
+	names := quotedNames(output)
+	for _, sp := range c.spans {
+		if overlaps(m.definedWithin(sp), names) {
+			accuse(sp)
+		}
+	}
+	index := map[string][]int{}
+	for _, match := range errorPlaceRe.FindAllStringSubmatch(output, -1) {
+		path := filepath.Clean(match[1])
+		f := m.files[path]
+		if f == nil || len(f.units) == 0 {
+			continue
+		}
+		if index[path] == nil {
+			index[path] = m.liveIn(w.state, path)
+		}
+		line, _ := strconv.Atoi(match[2])
+		if line < 1 || line > len(index[path]) {
+			continue
+		}
+		at := index[path][line-1]
+		for _, u := range f.units {
+			if u.start <= at && at < u.end {
+				for _, sp := range c.spans {
+					if sp.path == path && sp.start < u.end && u.start < sp.end {
+						accuse(sp)
+					}
+				}
+			}
+		}
+	}
+	return guilty
 }
 
 const differs = "the output differs from the original"
@@ -278,9 +444,54 @@ func (f *file) code(path string, i int) string {
 	return f.lines[i]
 }
 
+// wordsAt returns the names on a line, without comments and strings where boil
+// knows the language.
+func (f *file) wordsAt(i int) []string {
+	if f.words == nil {
+		f.words = make([][]string, len(f.lines))
+		for i := range f.lines {
+			f.words[i] = wordRe.FindAllString(f.code(f.path, i), -1)
+		}
+	}
+	return f.words[i]
+}
+
+var notTypes = map[string]bool{"return": true, "goto": true, "case": true, "else": true, "sizeof": true, "do": true, "struct": true, "enum": true, "union": true}
+
+// isLocal reports whether name on line i is a parameter or a variable of the
+// function around it, which only happens to share the name.
+func (f *file) isLocal(i int, name string) bool {
+	if !isC(f.path) {
+		return false
+	}
+	for _, u := range f.units {
+		if i < u.start || i >= u.end {
+			continue
+		}
+		if len(u.children) == 0 || slices.Contains(u.names, name) || !isDefinition(f.infos[u.start:u.end]) {
+			return false
+		}
+		declared := regexp.MustCompile(`(?:(\w+)(?:\s+|\s*\*[\s*]*)|^\*+\s*)` + name + `\s*(?:=[^=]|[;,\[)])`)
+		for j := u.start; j < u.end; j++ {
+			if !slices.Contains(f.wordsAt(j), name) {
+				continue
+			}
+			match := declared.FindStringSubmatch(f.infos[j].code)
+			if match == nil || notTypes[match[1]] {
+				continue
+			}
+			if match[1] != "" || (j > u.start && strings.HasSuffix(f.infos[j-1].code, ",")) {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
 func isDoc(path string) bool {
 	switch filepath.Ext(path) {
-	case ".md", ".txt", ".log", ".json", ".html":
+	case ".md", ".txt", ".log", ".json", ".html", ".adoc", ".asciidoc", ".rst", ".texi", ".texinfo", ".po", ".pot":
 		return true
 	}
 	return false
@@ -289,24 +500,27 @@ func isDoc(path string) bool {
 // cutting finds what to delete to be rid of names.
 func (m *minimizer) cutting(names []string) (candidate, error) {
 	var c candidate
-	wanted := map[string]bool{}
+	wanted := map[string][]string{} // names to delete, and the requests they come from
 	for _, name := range names {
 		path := filepath.Clean(name)
 		if f := m.files[path]; f != nil {
 			if f.keep {
 				return c, fmt.Errorf("%s is marked to be kept", path)
 			}
-			c.spans = append(c.spans, m.wholeFile(path).spans...)
+			for _, sp := range m.wholeFile(path).spans {
+				sp.causes = []string{name}
+				c.spans = append(c.spans, sp)
+			}
 			if filepath.Ext(path) != ".h" {
 				for _, u := range f.units {
 					if u.end-u.start > 1 && len(u.names) > 0 && !m.definedElsewhere(u.names[len(u.names)-1], path) {
-						wanted[u.names[len(u.names)-1]] = true
+						wanted[u.names[len(u.names)-1]] = []string{name}
 					}
 				}
 			}
 			continue
 		}
-		wanted[name] = true
+		wanted[name] = []string{name}
 	}
 	found := m.mentionsOf(wanted)
 	if len(found)+len(c.spans) == 0 {
@@ -336,8 +550,8 @@ func (m *minimizer) definedElsewhere(name, path string) bool {
 }
 
 // mentionsOf returns the definitions of names, and the smallest statement around
-// each use of them.
-func (m *minimizer) mentionsOf(names map[string]bool) []span {
+// each use of them. Each span gets the causes of the names found in it.
+func (m *minimizer) mentionsOf(names map[string][]string) []span {
 	var spans []span
 	if len(names) == 0 {
 		return nil
@@ -352,11 +566,13 @@ func (m *minimizer) mentionsOf(names map[string]bool) []span {
 			if !m.alive(path, i) {
 				continue
 			}
-			hit := false
-			for _, word := range wordRe.FindAllString(f.code(path, i), -1) {
-				hit = hit || names[word]
+			var causes []string
+			for _, word := range f.wordsAt(i) {
+				if found := names[word]; found != nil && !f.isLocal(i, word) {
+					causes = append(causes, found...)
+				}
 			}
-			if !hit {
+			if len(causes) == 0 {
 				continue
 			}
 			sp := span{path: path, start: i, end: i + 1}
@@ -377,14 +593,16 @@ func (m *minimizer) mentionsOf(names map[string]bool) []span {
 				spans = append(spans, sp)
 				last = sp
 			}
+			merged := &spans[len(spans)-1]
+			merged.causes = append(merged.causes, causes...)
 		}
 	}
 	return spans
 }
 
 // tryGrowing deletes c. While the build complains about names that c defined,
-// it also deletes the uses of those names.
-func (m *minimizer) tryGrowing(w *worker, c candidate) (bool, string) {
+// it also deletes the uses of those names. It returns what it ended up trying.
+func (m *minimizer) tryGrowing(w *worker, c candidate) (bool, string, candidate) {
 	output := ""
 	for round := 0; round < 12 && !m.expired(); round++ {
 		var ok bool
@@ -394,19 +612,14 @@ func (m *minimizer) tryGrowing(w *worker, c candidate) (bool, string) {
 			fmt.Printf("Attempt %d: %d parts, %v, %.1fs\n%s\n", round+1, len(c.spans), ok, time.Since(started).Seconds(), summarize(output))
 		}
 		if ok || m.runErr != nil {
-			return ok, output
+			return ok, output, c
 		}
-		defined := map[string]bool{}
+		quoted := quotedNames(output)
+		missing := map[string][]string{}
 		for _, sp := range c.spans {
 			for name := range m.definedWithin(sp) {
-				defined[name] = true
-			}
-		}
-		missing := map[string]bool{}
-		for _, quoted := range quotedRe.FindAllString(output, -1) {
-			for _, name := range wordRe.FindAllString(quoted, -1) {
-				if defined[name] {
-					missing[name] = true
+				if quoted[name] {
+					missing[name] = append(missing[name], sp.causes...)
 				}
 			}
 		}
@@ -417,11 +630,11 @@ func (m *minimizer) tryGrowing(w *worker, c candidate) (bool, string) {
 		}
 		grown := candidate{spans: append(append([]span{}, c.spans...), more...)}
 		if size(grown) == size(c) {
-			return false, output
+			return false, output, c
 		}
 		c = grown
 	}
-	return false, output
+	return false, output, c
 }
 
 var elseRe = regexp.MustCompile(`^\s*else\b`)
@@ -448,7 +661,9 @@ func (m *minimizer) danglingElse(spans []span) []span {
 					if !elseRe.MatchString(f.infos[first].code) {
 						break
 					}
-					found = append(found, m.unitSpan(sp.path, next))
+					part := m.unitSpan(sp.path, next)
+					part.causes = sp.causes
+					found = append(found, part)
 				}
 				return
 			}
@@ -512,8 +727,8 @@ func (m *minimizer) suggestions() (found []suggestion, total int) {
 			}
 		}
 	}
-	link := func(from int, text string, own map[string]bool, where use) {
-		for _, word := range wordRe.FindAllString(text, -1) {
+	link := func(from int, words []string, own map[string]bool, where use) {
+		for _, word := range words {
 			if id := byName[word]; id != 0 && !own[word] {
 				nodes[from].next = append(nodes[from].next, id)
 				if known := uses[word]; len(known) == 0 || known[len(known)-1] != where {
@@ -544,7 +759,7 @@ func (m *minimizer) suggestions() (found []suggestion, total int) {
 		if !isC(path) || f.keep {
 			for i := range f.lines {
 				if m.alive(path, i) {
-					link(0, f.lines[i], nil, use{path, number[i]})
+					link(0, f.wordsAt(i), nil, use{path, number[i]})
 				}
 			}
 			continue
@@ -570,7 +785,7 @@ func (m *minimizer) suggestions() (found []suggestion, total int) {
 			}
 			for i := u.start; i < u.end; i++ {
 				if m.alive(path, i) {
-					link(from, f.infos[i].code, own, use{path, number[i]})
+					link(from, f.wordsAt(i), own, use{path, number[i]})
 				}
 			}
 		}

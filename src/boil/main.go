@@ -104,7 +104,13 @@ func main() {
 		var err error
 		switch {
 		case *cut != "":
-			err = minimize.Cut(strings.Split(*cut, ","))
+			cutLimit := 100 * time.Second // callers often have a time limit of two minutes
+			flag.Visit(func(f *flag.Flag) {
+				if f.Name == "time" {
+					cutLimit = *limit
+				}
+			})
+			err = minimize.Cut(strings.Split(*cut, ","), cutLimit)
 		case *need != "":
 			err = minimize.Need(strings.Split(*need, ","))
 		default:

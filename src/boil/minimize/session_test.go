@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The compiler stand-ins run this binary again, as they do with boil itself.
@@ -78,16 +79,16 @@ func TestCutRemovesUsesAndWhatOnlyTheyNeeded(t *testing.T) {
 	if err := (&session{Command: command}).save(); err != nil {
 		t.Fatal(err)
 	}
-	if err := Cut([]string{"nothing"}); err == nil {
+	if err := Cut([]string{"nothing"}, time.Minute); err == nil {
 		t.Error("cutting an unknown name should fail")
 	}
-	if err := Cut([]string{"main"}); err == nil {
+	if err := Cut([]string{"main"}, time.Minute); err == nil {
 		t.Error("cutting main should fail")
 	}
 	if data, _ := os.ReadFile(filepath.Join(dir, "a.c")); string(data) != gnuStyle {
 		t.Error("a failed cut changed the file")
 	}
-	if err := Cut([]string{"fancy"}); err != nil {
+	if err := Cut([]string{"fancy"}, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile("a.c")

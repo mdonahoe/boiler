@@ -125,6 +125,7 @@ func segment(path string, lines []string) []*unit {
 func segmentBraces(lines []string, infos []lineInfo, from, to int, top bool) []*unit {
 	var units []*unit
 	start, first, depth := from, -1, 0
+	previous := -1 // the last line with code on it
 	flush := func(end int) {
 		if first >= 0 {
 			u := &unit{start: start, end: end}
@@ -146,6 +147,9 @@ func segmentBraces(lines []string, infos []lineInfo, from, to int, top bool) []*
 	for i := from; i < to; i++ {
 		info := infos[i]
 		if info.directive {
+			if top && first >= 0 && first == previous && loneCallRe.MatchString(infos[first].code) {
+				flush(previous + 1) // a macro call with no semicolon after it
+			}
 			// A directive in the middle of a unit belongs to that unit.
 			if first < 0 {
 				end := i + 1
@@ -161,6 +165,7 @@ func segmentBraces(lines []string, infos []lineInfo, from, to int, top bool) []*
 		if info.code == "" {
 			continue
 		}
+		previous = i
 		if !top && depth+info.low < 0 {
 			// "} else {": the branch it opens runs to the next such line.
 			flush(i)
@@ -187,9 +192,15 @@ func segmentBraces(lines []string, infos []lineInfo, from, to int, top bool) []*
 		if first < 0 {
 			first = i
 		}
+		if top && first == i && macroLineRe.MatchString(info.code) && !opensNext(infos, i+1, to) {
+			flush(i + 1) // such as DEFINE_LIST(name), with no semicolon
+			continue
+		}
 		depth += info.net
 		if top && strings.HasPrefix(lines[i], "}") {
-			depth = 0 // recover from brackets left unbalanced by #if branches
+			// Recover from brackets left unbalanced by #if branches. The line may
+			// open a new one, as in "} table[] = {".
+			depth = info.net - info.low
 		}
 		if depth <= 0 {
 			depth = 0
@@ -241,6 +252,20 @@ func segmentIndent(lines []string, from, to int) []*unit {
 }
 
 var defineRe = regexp.MustCompile(`^#\s*define\s+([A-Za-z_]\w*)`)
+
+// opensNext reports whether the next code from line i on is an opening brace.
+func opensNext(infos []lineInfo, i, to int) bool {
+	for ; i < to; i++ {
+		if infos[i].code != "" {
+			return strings.HasPrefix(infos[i].code, "{")
+		}
+	}
+	return false
+}
+
+var macroLineRe = regexp.MustCompile(`^(?:static\s+)?[A-Z][A-Z0-9_]*\s*\(.*\)$`)
+var loneCallRe = regexp.MustCompile(`^\w+\s*\(.*\)$`)
+var reservedRe = regexp.MustCompile(`^_[A-Z_]`)
 var tagRe = regexp.MustCompile(`\b(?:struct|union|enum)\s+([A-Za-z_]\w*)\s*(?:\{|$)`)
 var enumRe = regexp.MustCompile(`^(?:typedef\s+)?enum\b`)
 
@@ -256,6 +281,9 @@ func definedNames(infos []lineInfo) []string {
 		if info.directive {
 			if len(parts) == 0 {
 				if m := defineRe.FindStringSubmatch(info.code); m != nil {
+					if reservedRe.MatchString(m[1]) {
+						return nil // such as _GNU_SOURCE, which changes system headers
+					}
 					return []string{m[1]}
 				}
 				return nil
@@ -282,27 +310,19 @@ func definedNames(infos []lineInfo) []string {
 		}
 	}
 	// Keep only what is outside braces, and cut any initializer.
-	var flat strings.Builder
-	depth := 0
-	for _, ch := range code {
-		switch {
-		case ch == '{':
-			depth++
-			flat.WriteByte(' ')
-		case ch == '}':
-			depth--
-		case depth == 0:
-			flat.WriteRune(ch)
-		}
-	}
-	decl := flat.String()
+	decl := outsideBraces(code)
 	if eq := strings.Index(decl, "="); eq >= 0 {
 		decl = decl[:eq]
 	}
+	decl = skipLeadingMacro(decl)
 	if open := strings.Index(decl, "("); open >= 0 && !strings.HasPrefix(strings.TrimSpace(decl[open+1:]), "*") {
 		words := wordRe.FindAllString(decl[:open], -1)
 		if len(words) == 0 {
 			return names
+		}
+		if first := words[len(words)-1]; (!strings.Contains(code, "{") || strings.HasSuffix(code, ";")) && (len(words) == 1 ||
+			(len(words) == 2 && words[0] == "static" && strings.ToUpper(first) == first)) {
+			return nil // a macro call, such as DEFINE_LIST(name); it can define anything
 		}
 		return append(names, words[len(words)-1])
 	} else if open >= 0 {
@@ -322,6 +342,86 @@ func definedNames(infos []lineInfo) []string {
 		names = append(names, words[len(words)-1])
 	}
 	return names
+}
+
+func outsideBraces(code string) string {
+	var flat strings.Builder
+	depth := 0
+	for _, ch := range code {
+		switch {
+		case ch == '{':
+			depth++
+			flat.WriteByte(' ')
+		case ch == '}':
+			depth--
+		case depth == 0:
+			flat.WriteRune(ch)
+		}
+	}
+	return flat.String()
+}
+
+var leadingMacroRe = regexp.MustCompile(`^\s*(?:(?:static|inline|extern|const|__inline|__inline__)\s+)*[A-Za-z_]\w*\s*\(`)
+var declaratorRe = regexp.MustCompile(`^\s*[A-Za-z_][\w\s]*[\s*]\w+\s*\(`)
+
+// skipLeadingMacro drops a macro call that comes before the type, such as
+// PRINTF(1) in "static inline PRINTF(1) int log_it(const char *s)".
+func skipLeadingMacro(decl string) string {
+	loc := leadingMacroRe.FindStringIndex(decl)
+	if loc == nil {
+		return decl
+	}
+	depth := 1
+	for i := loc[1]; i < len(decl); i++ {
+		switch decl[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+		if depth == 0 {
+			if rest := decl[i+1:]; declaratorRe.MatchString(rest) {
+				return rest
+			}
+			break
+		}
+	}
+	return decl
+}
+
+// isDefinition reports whether a top-level C unit is a function with a body, or
+// a variable with an initial value. Those end up in the program if it uses them.
+func isDefinition(infos []lineInfo) bool {
+	var parts []string
+	for _, info := range infos {
+		if info.directive {
+			if len(parts) == 0 {
+				return false
+			}
+			continue
+		}
+		if info.code != "" {
+			parts = append(parts, info.code)
+		}
+	}
+	code := strings.Join(parts, " ")
+	if strings.HasPrefix(code, "typedef") {
+		return false
+	}
+	if tagRe.MatchString(code) && strings.Contains(outsideBraces(code), "=") {
+		return true // struct x { ... } table[] = { ... }
+	}
+	end := strings.IndexAny(code, "{=")
+	if end < 0 {
+		return false
+	}
+	head := skipLeadingMacro(code[:end])
+	if open := strings.Index(head, "("); open >= 0 {
+		head = head[:open]
+	} else if code[end] == '{' {
+		return false // a type
+	}
+	return len(wordRe.FindAllString(head, -1)) > 1 // a type and a name
 }
 
 // conditionals returns the [start, end) ranges of each #if ... #endif.

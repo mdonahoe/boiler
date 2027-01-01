@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -18,6 +19,8 @@ import (
 const (
 	traceEnv = "BOIL_CC_TRACE" // directory to record compiled lines in
 	coverEnv = "BOIL_CC_COVER" // compile for coverage
+
+	symbolsEnv = "BOIL_CC_SYMBOLS" // directory to list each program's symbols in
 )
 
 var markerRe = regexp.MustCompile(`^# (\d+) "((?:[^"\\]|\\.)*)"((?: \d)*)`)
@@ -80,6 +83,7 @@ func (m *minimizer) observe(setting string, collect func(dir string)) bool {
 	}
 	defer w.close()
 	w.extraEnv = []string{setting}
+	w.patient = true
 	if ok, _ := w.runOutput(); !ok {
 		return false
 	}
@@ -92,9 +96,11 @@ func (m *minimizer) observe(setting string, collect func(dir string)) bool {
 }
 
 // liveLines maps the line numbers of a file's current text to original indexes.
-func (m *minimizer) liveLines(path string) []int {
+func (m *minimizer) liveLines(path string) []int { return m.liveIn(m.current, path) }
+
+func (m *minimizer) liveIn(s *state, path string) []int {
 	var index []int
-	dead := m.current.dead[path]
+	dead := s.dead[path]
 	for i := range m.files[path].lines {
 		if dead == nil || !dead[i] {
 			index = append(index, i)
@@ -121,6 +127,15 @@ func (m *minimizer) lineSets(dir string, seen map[string]map[int]bool) map[strin
 		result[path] = set
 	}
 	return result
+}
+
+// directiveEnd returns the line after the directive at i, which may continue
+// over several lines.
+func (f *file) directiveEnd(i int) int {
+	for i < len(f.lines)-1 && strings.HasSuffix(strings.TrimRight(f.lines[i], " \t\r\n"), "\\") {
+		i++
+	}
+	return i + 1
 }
 
 var lineDirectiveRe = regexp.MustCompile(`^#\s*(?:line\b|\d)`)
@@ -173,14 +188,14 @@ func (m *minimizer) uncompiled() (branches, wrappers []span) {
 			live := 0
 			for b := 0; b+1 < len(group); b++ {
 				used := false
-				for i := group[b] + 1; i < group[b+1]; i++ {
+				for i := f.directiveEnd(group[b]); i < group[b+1]; i++ {
 					used = used || (active[i] && alive(i))
 				}
 				if used {
 					live++
 					continue
 				}
-				start := group[b] + 1
+				start := f.directiveEnd(group[b])
 				if b > 0 && b+2 == len(group) {
 					start = group[b] // the last #else can go with its contents
 				}
@@ -194,7 +209,7 @@ func (m *minimizer) uncompiled() (branches, wrappers []span) {
 			branches = append(branches, inner...)
 			if live == 1 && !m.isGuard(f, group[0], last) {
 				for _, i := range group {
-					wrappers = append(wrappers, span{path: path, start: i, end: i + 1})
+					wrappers = append(wrappers, span{path: path, start: i, end: f.directiveEnd(i)})
 				}
 			}
 		}
@@ -233,6 +248,152 @@ func conditionalGroups(infos []lineInfo) [][]int {
 		}
 	}
 	return groups
+}
+
+var sectionFlags = []string{"-ffunction-sections", "-fdata-sections", "-O0", "-fno-inline"}
+
+// linkTraced compiles so that the linker can drop each unused function, and
+// writes down which names are left in each program. It returns false if the
+// command should run as usual instead.
+func linkTraced(dir, cache, compiler string, args []string, plan compilePlan, ok bool) (int, bool) {
+	if ok && plan.compileOnly && cache != "" {
+		flags := append(append([]string{}, plan.flags...), sectionFlags...)
+		return compileCached(cache, compiler, flags, plan.sources[0], plan.output, plan.deps), true
+	}
+	output := "a.out"
+	for i, arg := range args {
+		if arg == "-c" || arg == "-E" || arg == "-S" || arg == "-r" || strings.HasPrefix(arg, "-M") || arg == "-v" || arg == "--version" {
+			return 0, false
+		}
+		if arg == "-o" && i+1 < len(args) {
+			output = args[i+1]
+		}
+	}
+	drop := "-Wl,--gc-sections"
+	if runtime.GOOS == "darwin" {
+		drop = "-Wl,-dead_strip"
+	}
+	link := append(append(append([]string{}, args...), sectionFlags...), drop)
+	if exec.Command(compiler, link...).Run() != nil {
+		if code := runTool(compiler, args); code != 0 {
+			return code, true
+		}
+	}
+	// readelf also says which source file each private name is from.
+	list := exec.Command("readelf", "-sW", output)
+	if runtime.GOOS == "darwin" {
+		list = exec.Command("nm", output)
+	}
+	if symbols, err := list.Output(); err == nil {
+		if f, err := os.CreateTemp(dir, "symbols_"); err == nil {
+			f.Write(symbols)
+			f.Close()
+		}
+	}
+	return 0, true
+}
+
+// symbolTable holds the names in the programs that were built. Names private to a
+// source file are listed under its base name.
+type symbolTable struct {
+	global, any map[string]bool
+	private     map[string]map[string]bool
+}
+
+func (t *symbolTable) read(listing string) {
+	source := ""
+	for _, line := range strings.Split(listing, "\n") {
+		if runtime.GOOS == "darwin" {
+			for _, name := range wordRe.FindAllString(line, -1) {
+				t.any[strings.TrimPrefix(name, "_")] = true
+			}
+			continue
+		}
+		// Num: Value Size Type Bind Vis Ndx Name
+		fields := strings.Fields(line)
+		if len(fields) < 8 || fields[6] == "UND" {
+			continue
+		}
+		name := fields[7]
+		if fields[3] == "FILE" {
+			source = filepath.Base(name)
+			continue
+		}
+		name, _, _ = strings.Cut(name, ".") // such as a static variable's "count.1"
+		t.any[name] = true
+		if fields[4] != "LOCAL" {
+			t.global[name] = true
+			continue
+		}
+		if t.private[source] == nil {
+			t.private[source] = map[string]bool{}
+		}
+		t.private[source][name] = true
+	}
+}
+
+// has reports whether the definition of name in path was used.
+func (t *symbolTable) has(path, name string, infos []lineInfo) bool {
+	if len(t.private) == 0 || filepath.Ext(path) != ".c" {
+		return t.any[name] // a header's functions are listed under the files that use them
+	}
+	if t.private[filepath.Base(path)][name] {
+		return true
+	}
+	for _, info := range infos {
+		if info.code != "" {
+			if strings.HasPrefix(info.code, "static") {
+				return false
+			}
+			break
+		}
+	}
+	return t.global[name]
+}
+
+// unlinked returns the definitions that are in none of the programs built.
+func (m *minimizer) unlinked() []span {
+	dir, err := os.MkdirTemp("", "boil_symbols_")
+	if err != nil {
+		return nil
+	}
+	defer os.RemoveAll(dir)
+	if !m.observe(symbolsEnv+"="+dir, func(string) {}) {
+		return nil
+	}
+	linked := symbolTable{global: map[string]bool{}, any: map[string]bool{}, private: map[string]map[string]bool{}}
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		data, _ := os.ReadFile(filepath.Join(dir, entry.Name()))
+		linked.read(string(data))
+	}
+	if !linked.any["main"] {
+		return nil // the programs are stripped, or were linked some other way
+	}
+	var spans []span
+	for _, path := range m.paths {
+		f := m.files[path]
+		// C++ names are encoded in the symbol table, so look at C only.
+		if ext := filepath.Ext(path); (ext != ".c" && ext != ".h") || f.keep || m.current.gone[path] {
+			continue
+		}
+		dead := m.current.dead[path]
+		for _, u := range f.units {
+			if len(u.names) == 0 || m.learned[u.names[len(u.names)-1]] {
+				continue
+			}
+			var infos []lineInfo
+			for i := u.start; i < u.end; i++ {
+				if dead == nil || !dead[i] {
+					infos = append(infos, f.infos[i])
+				}
+			}
+			if isDefinition(infos) && !linked.has(path, u.names[len(u.names)-1], infos) {
+				spans = append(spans, m.unitSpan(path, u))
+			}
+		}
+	}
+	return spans
 }
 
 // unexecuted returns the blocks and the whole functions that the command never
@@ -332,7 +493,7 @@ func (m *minimizer) switches() []candidate {
 				}
 			}
 			for _, i := range group[:len(group)-1] {
-				for _, name := range wordRe.FindAllString(f.infos[i].code, -1) {
+				for _, name := range f.wordsAt(i) {
 					controls[name] += size
 				}
 			}
