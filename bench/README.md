@@ -15,6 +15,27 @@ what the tool is worth. Every agent gets these, next to its workspace:
 - `valid.py`, the edit check: the deletions-only rule, and the score.
 - `time_left.py`.
 
+## Terms
+
+Who does what:
+- **Designer**: reads the summary of a round and proposes the next: what to find out, which tasks and
+  groups, what to change, and what result would count as success, all before the first run. May
+  look for new projects and tasks. A person approves each proposal.
+- **Proctor**: runs a test: sets it up, starts the clock, scores it. Mostly `proctor.py`.
+- **Subject**: the LLM being tested, for one run only. It knows only its prompt.
+- **Analyst**: studies finished runs, transcripts included, and writes the summary for the designer.
+
+What they work on:
+- **Project**: the code being cut down, such as git.
+- **Task**: a project and the features to keep, such as git with `git log --oneline`.
+- **Group**: what a subject is given: control, advice or boil. `bench.py` calls it ARM.
+- **Run**: one subject doing one task, once. **Round**: a set of runs planned together.
+- **Check**: the functional test that subjects can run. **Edit rule**: deletions only, see `valid.py`.
+- **Result**: the smallest commit of a run that passes the check and the edit rule, and, in the first
+  round, the hidden cases.
+
+`boil` is the tool, and "the boil group" is the group. Subjects "reduce" a project.
+
 ## Running it
 
 ```bash
