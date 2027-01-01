@@ -3,9 +3,10 @@
 Hidden tests for the sqlite task: compares `sqlite3d FILE "SELECT * FROM t"` from
 the original and submitted programs, on fixed and random databases.
 
-Usage: hidden.py ORIGINAL_DIR SUBMISSION_DIR [--random COUNT]
+Usage: hidden.py ORIGINAL_DIR SUBMISSION_DIR [--random COUNT] [--added COUNT]
 
-A larger count starts with the same databases as a smaller one.
+A larger count starts with the same databases as a smaller one. --added makes more random
+ones, each with a few columns added by ALTER TABLE, often with no default.
 """
 
 import concurrent.futures
@@ -155,6 +156,18 @@ def random_case(rng):
     return sql
 
 
+def added_case(rng):
+    """A random table that gets more columns when it already has rows."""
+    sql = random_case(rng)
+    for n in range(rng.randrange(1, 4)):
+        kind = rng.choice(["", "", "INT", "TEXT", "REAL", "BLOB"])
+        default = rng.choice(["", "", "", "DEFAULT NULL", "DEFAULT 7", "DEFAULT 'word'", "DEFAULT -2.5", "DEFAULT x'00ff'"])
+        sql += f"ALTER TABLE t ADD COLUMN more{n} {kind} {default};"
+        if rng.randrange(2):
+            sql += f"UPDATE t SET more{n}={literal(rng)} WHERE length(c0)%3={rng.randrange(3)};"
+    return sql
+
+
 def compare(programs, case):
     """Return whether both programs do the same with this database."""
     results = []
@@ -168,12 +181,19 @@ def compare(programs, case):
     return results[0] == results[1]
 
 
+def option(name, default):
+    return int(sys.argv[sys.argv.index(name) + 1]) if name in sys.argv else default
+
+
 def main():
-    count = int(sys.argv[sys.argv.index("--random") + 1]) if "--random" in sys.argv else 80
+    count = option("--random", 80)
     cases = dict(FIXED)
     rng = random.Random(11)
     for i in range(count):
         cases[f"random {i}"] = random_case(rng)
+    rng = random.Random(12)
+    for i in range(option("--added", 0)):
+        cases[f"added {i}"] = added_case(rng)
     programs = []
     for directory in sys.argv[1:3]:
         errors = build(os.path.abspath(directory))

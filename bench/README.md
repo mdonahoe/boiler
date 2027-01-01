@@ -6,6 +6,7 @@ does giving it `boil` help? The same task is run in these arms:
 - `raw`: the agent and whatever it writes itself
 - `boil`: the same, plus the `boil` binary and a short guide to it
 - `boil_dev`: the same, plus boil's source, which the agent is asked to improve as it goes
+- `guided`: `boil`, with a longer guide and `valid.py`, which checks the rules and the size
 
 ## Running it
 
@@ -52,6 +53,9 @@ commands that mention a path inside this repo (it assumes a checkout named `boil
 ## Results
 
 - [results-git.md](results-git.md): the fair test, on a project boil had never seen
+- [results-sqlite.md](results-sqlite.md): SQLite in 15 minutes
+- [results-sqlite-hour.md](results-sqlite-hour.md): SQLite in an hour
+- [results-sqlite-guided.md](results-sqlite-guided.md): the same with more advice and a checker
 - [results-bash.md](results-bash.md)
 
 ## Tasks
@@ -62,7 +66,7 @@ commands that mention a path inside this repo (it assumes a checkout named `boil
 | `bash` | non-interactive scripts | 675,471 | 92 | yes |
 | `jq` | `jq .` | 69,026 | 350 | yes |
 | `git` | `git log --oneline` | 1,214,645 | 47 | not before [its comparison](results-git.md) |
-| `sqlite` | `sqlite3d FILE "SELECT * FROM t"` | 921,112 | 151 | **no** |
+| `sqlite` | `sqlite3d FILE "SELECT * FROM t"` | 921,112 | 151 | not before [the hour-long comparison](results-sqlite-hour.md) |
 
 A comparison only says something fair about boil on a held-out task. Don't run boil
 on one until boil is finished, and update the table once that has happened.

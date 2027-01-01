@@ -8,12 +8,12 @@ Benchmark for boiling a large project down to a few features.
     bench.py calls TRANSCRIPT       list what the agent actually ran, in order
     bench.py history TASK DIR TRANSCRIPT    score every commit, with its time and cost
 
-ARM is "raw" (no boil), "boil" or "boil_dev" (boil and its source). See README.md.
+ARM is "raw" (no boil), "boil", "boil_dev" (boil and its source) or "guided" (boil, more
+advice, and valid.py to check the rules with). See README.md.
 """
 
 import argparse
 import datetime
-import fnmatch
 import json
 import os
 import re
@@ -24,19 +24,10 @@ import tempfile
 
 BENCH_DIR = os.path.dirname(os.path.abspath(__file__))
 BOILER_DIR = os.path.dirname(BENCH_DIR)
-sys.path.insert(0, BOILER_DIR)
+sys.path[:0] = [BOILER_DIR, BENCH_DIR]
 
-from tests.subset_rule import check_tree, list_files
-
-C_LIKE = {".c", ".h", ".cc", ".cpp", ".hpp", ".rs", ".js", ".ts", ".go", ".java", ".swift", ".zig"}
-HASH_LIKE = {".py", ".sh", ".mk", ".cmake", ".toml", ".yml", ".yaml", ".nix", ".rb"}
-HASH_NAMES = {"Makefile", "CMakeLists.txt", "Dockerfile"}
-# Not code: neither helps nor hurts the line count, but still counts as files.
-NOT_CODE = {".md", ".txt", ".log", ".json", ".lock", ".svg", ".html", ".css"}
-
-# Strings come first so that a comment marker inside one is left alone.
-C_COMMENTS = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|//[^\n]*|/\*.*?\*/', re.S)
-HASH_COMMENTS = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|(?:^|(?<=\s))#[^\n]*', re.M)
+from size import measure
+from valid import find_problems
 
 CACHE_DIR = os.environ.get("BOIL_BENCH_CACHE", os.path.expanduser("~/.cache/boil-bench"))
 
@@ -48,41 +39,6 @@ def load_task(name):
 
 def git(directory, *args):
     subprocess.run(["git", *args], cwd=directory, check=True, stdout=subprocess.DEVNULL)
-
-
-def count_code_lines(path, c_like=(), hash_like=()):
-    """Lines that are neither blank nor only a comment. c_like and hash_like are extra extensions."""
-    name, ext = os.path.basename(path), os.path.splitext(path)[1]
-    if os.path.islink(path) or (ext in NOT_CODE and name not in HASH_NAMES):
-        return 0
-    with open(path, "rb") as f:
-        data = f.read()
-    if b"\0" in data:
-        return 0
-    text = data.decode("latin-1")
-
-    def drop_comment(match):
-        found = match.group(0)
-        return "\n" * found.count("\n") if found[0] in "/#" else found
-
-    if ext in C_LIKE or ext in c_like:
-        text = C_COMMENTS.sub(drop_comment, text)
-    elif ext in HASH_LIKE or ext in hash_like or name in HASH_NAMES:
-        text = HASH_COMMENTS.sub(drop_comment, text)
-    return sum(1 for line in text.split("\n") if line.strip())
-
-
-def measure(directory, task):
-    """Size of the code, with tests and vendored code kept out of the headline."""
-    result = {"lines": 0, "files": 0, "vendored_lines": 0, "vendored_files": 0}
-    for path in list_files(directory):
-        if path in task["protected"]:
-            continue
-        prefix = "vendored_" if any(fnmatch.fnmatch(path, p) for p in task["vendored"]) else ""
-        result[prefix + "files"] += 1
-        result[prefix + "lines"] += count_code_lines(
-            os.path.join(directory, path), task.get("c_like", ()), task.get("hash_like", ()))
-    return result
 
 
 def download(task):
@@ -160,6 +116,12 @@ def setup(task_name, arm, directory, context_budget, minutes):
         shutil.copy(os.path.join(BOILER_DIR, "boil"), tools)
     if arm == "boil_dev":
         copy_boiler(os.path.join(tools, "boiler"))
+    if arm == "guided":
+        for path in ("bench/valid.py", "bench/size.py", "tests/subset_rule.py"):
+            shutil.copy(os.path.join(BOILER_DIR, path), tools)
+        settings = {k: task[k] for k in ("protected", "vendored", "test_command", "c_like", "hash_like") if k in task}
+        with open(os.path.join(tools, "valid.json"), "w") as f:
+            json.dump({"workspace": workspace, **settings}, f)
 
     def read(name):
         with open(os.path.join(BENCH_DIR, name)) as f:
@@ -211,17 +173,7 @@ def score(task_name, directory, before=None, commit=None, more=False):
         git(workspace, "archive", "-o", archive, commit)
         subprocess.run(["tar", "xf", archive, "-C", submission], check=True)
 
-        violations = check_tree(original, submission)
-        for path in task["protected"]:
-            with open(os.path.join(original, path), "rb") as f:
-                expected = f.read()
-            target = os.path.join(submission, path)
-            if not os.path.exists(target):
-                violations.append(f"{path}: protected file was deleted")
-            else:
-                with open(target, "rb") as f:
-                    if f.read() != expected:
-                        violations.append(f"{path}: protected file was changed")
+        violations = find_problems(original, submission, task["protected"])
         size, original_size = measure(submission, task), measure(original, task)
 
         # Test with the real test files even if the agent changed them.
@@ -385,7 +337,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     p = commands.add_parser("setup")
     p.add_argument("task")
-    p.add_argument("arm", choices=["raw", "boil", "boil_dev"])
+    p.add_argument("arm", choices=["raw", "boil", "boil_dev", "guided"])
     p.add_argument("dir")
     p.add_argument("--context-budget", type=int, default=100_000, help="0 for no limit")
     p.add_argument("--minutes", type=int, default=30)
