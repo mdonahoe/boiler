@@ -1,6 +1,7 @@
 package minimize
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -192,5 +193,47 @@ func TestNothingIsLeftRunning(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if out, _ := exec.Command("pgrep", "-f", "sleep "+mark).Output(); len(out) > 0 {
 		t.Errorf("still running: %s", out)
+	}
+}
+
+// Coverage misses what a process did if it ends with _exit, so one of the functions
+// that "never run" is needed. The other ones should still go in a few trials.
+func TestOneNeededFunctionDoesNotHoldUpTheRest(t *testing.T) {
+	for _, tool := range []string{"gcc", "gcov"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("needs " + tool)
+		}
+	}
+	var code, table strings.Builder
+	for i := 0; i < 64; i++ {
+		fmt.Fprintf(&code, "static int f%d(int x)\n{\n\tint y = x;\n\ty++;\n\ty *= %d;\n\tx += y;\n\ty -= x;\n\treturn y;\n}\n", i, i)
+		fmt.Fprintf(&table, " f%d,", i)
+	}
+	project(t, map[string]string{"a.c": "#include <stdio.h>\n#include <unistd.h>\n#include <sys/wait.h>\n" + code.String() +
+		"static int needed(int x)\n{\n\twrite(1, \"late\\n\", 5);\n\treturn 0;\n}\n" +
+		"int (*table[])(int) = {" + table.String() + " needed };\n" +
+		"int main(int argc, char **argv)\n{\n\tif (argc > 1)\n\t\ttable[argc](1);\n\tif (fork() == 0) {\n\t\ttable[64](1);\n\t\t_exit(0);\n\t}\n\twait(0);\n\tputs(\"hi\");\n\treturn 0;\n}\n"})
+	// Look at the order of the trials, as all that matters here is what comes first.
+	t.Setenv("BOIL_VERBOSE", "1")
+	output, err := os.Create(filepath.Join(t.TempDir(), "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = output
+	defer func() { os.Stdout = stdout }()
+	commit := strings.TrimSpace(run(t, "git", "rev-parse", "HEAD"))
+	command := []string{"sh", "-c", "gcc -o a a.c && ./a"}
+	if err := Run(Options{Command: command, Level: LevelFunctions, Limit: time.Minute, SameAs: commit}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile("a.c")
+	if strings.Contains(string(data), "y -= x") || !strings.Contains(string(data), "late") {
+		t.Errorf("want only the function that is needed left whole:\n%s", data)
+	}
+	log, _ := os.ReadFile(output.Name())
+	early, _, _ := strings.Cut(string(log), "aren't in the program")
+	if !strings.Contains(early, "in 32 parts: true") {
+		t.Errorf("most functions should go before anything else is tried:\n%s", log)
 	}
 }
