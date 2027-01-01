@@ -90,3 +90,37 @@ paths inside the run's own directory; no agent opened this repo.
   would pass everything without a token limit.
 - Boil has now been run on git, so git is no longer held out. A changed boil needs
   another project for a fair test.
+
+## After fixing boil
+
+These problems were then fixed. The same steps the agents took, scripted with no agent:
+`--level dead`, one `--cut` of the 139 command functions, then `--level blocks` three
+times, from untouched source with a cold cache.
+
+| Step | Elapsed | Lines, as boil counts them |
+|---|---|---|
+| `dead` | 2m21s | 307,385 |
+| `--cut` of 139 names | 4m03s | 165,231 |
+| `blocks` | 6m06s | 84,607 |
+| `blocks` | 9m07s | 80,837 |
+| `blocks` | 12m00s | 30,731 |
+
+The scorer gives 30,879 lines in 610 files, valid, with 47/47 hidden tests.
+
+**This is not a benchmark result.** Boil was tuned on git, no agent was involved, and
+the check script came from boil run 1, so the time an agent needs to write one isn't
+counted. It can't be compared with the tables above, and raw run 3 (24,880 lines) is
+still smaller.
+
+The same binary except for one later timeout fix, with check scripts from earlier runs,
+after `dead` and two `blocks` passes of up to 2 minutes each:
+
+| Task | Lines | Hidden |
+|---|---|---|
+| jq | 19,547 | 350/350 |
+| bash | 69,602 | 92/92 |
+| tree-sitter | 7,894 | 171/179 |
+
+Tree-sitter passes 179/179 after `dead` alone (9,514 lines). `blocks` deletes what the
+check never runs, and that check script has no query like `["nope"] @x`; its output is
+the same before and after.
