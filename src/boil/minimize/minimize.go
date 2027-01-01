@@ -909,6 +909,17 @@ func (m *minimizer) unusedFiles() []span {
 	return spans
 }
 
+// touchesBuild reports whether c changes a makefile, which can mean that
+// everything is built again.
+func touchesBuild(c candidate) bool {
+	for _, sp := range c.spans {
+		if isMakefile(sp.path) {
+			return true
+		}
+	}
+	return false
+}
+
 // try runs the candidate and keeps it if the command passes.
 func (m *minimizer) try(w *worker, c candidate) (bool, string) {
 	for attempt := 0; attempt < 6; attempt++ {
@@ -930,7 +941,7 @@ func (m *minimizer) try(w *worker, c candidate) (bool, string) {
 		if c.spans[0].whole {
 			w.clean()
 		}
-		w.patient = weight > 1000 || len(c.spans) > 50
+		w.patient = weight > 1000 || len(c.spans) > 50 || touchesBuild(c)
 		ok, output := w.run()
 		m.note("trial of %d lines in %d parts: %v", weight, len(c.spans), ok)
 		if !ok {
