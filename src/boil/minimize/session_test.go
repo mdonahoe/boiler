@@ -18,6 +18,21 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// capture returns what f prints.
+func capture(t *testing.T, f func()) string {
+	t.Helper()
+	output, err := os.Create(filepath.Join(t.TempDir(), "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = output
+	defer func() { os.Stdout = stdout }()
+	f()
+	data, _ := os.ReadFile(output.Name())
+	return string(data)
+}
+
 const gnuStyle = `int
 helper (int x)
 {
