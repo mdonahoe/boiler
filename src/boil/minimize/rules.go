@@ -1,6 +1,7 @@
 package minimize
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -38,6 +39,8 @@ type rule struct {
 	names []string // what mentions it
 	words []string // what it mentions
 	live  bool
+	// wide is set if the names of the files that it makes aren't written in full.
+	wide bool
 }
 
 // block is a conditional in a makefile, from ifdef to endif.
@@ -46,6 +49,8 @@ type block struct {
 	lines []span // the lines with the conditions
 	rules []*rule
 	outer *block
+	// recipe is set if it starts within the recipe of a rule.
+	recipe bool
 }
 
 var (
@@ -113,8 +118,11 @@ func (m *minimizer) makeRules(path string) (rules []*rule, blocks []*block) {
 		case strings.HasPrefix(l.text, "\t") && last != nil:
 			last.sp.end = l.to
 			last.words = append(last.words, words...)
-			if open != nil && len(open.lines) > 0 && open.lines[0].start > last.sp.start {
+			if open != nil && open.lines[0].start > last.sp.start {
 				last.live = true // the recipe has a condition in it
+				for b := open; b != nil && b.lines[0].start > last.sp.start; b = b.outer {
+					b.recipe = true
+				}
 			}
 		default:
 			r := &rule{sp: span{path: path, start: l.from, end: l.to}, words: words}
@@ -126,6 +134,7 @@ func (m *minimizer) makeRules(path string) (rules []*rule, blocks []*block) {
 			} else {
 				last = r
 				r.names = makeWordRe.FindAllString(before, -1)
+				r.wide = strings.Contains(before, "$") || strings.Contains(code, "%")
 				if strings.Contains(before, "%") {
 					r.live = true
 				}
@@ -224,6 +233,15 @@ func (m *minimizer) dropRules(workers []*worker) {
 	w := workers[0]
 	w.keepGoing = true
 	defer func() { w.keepGoing = false }()
+	for _, w := range workers {
+		w.fresh = true // make doesn't build a file again when only its rule is gone
+	}
+	defer func() {
+		for _, w := range workers {
+			w.fresh = false
+		}
+	}()
+	m.settleMakefiles(w)
 	spansOf := func(rules []*rule) (c candidate) {
 		for _, r := range rules {
 			c.spans = append(c.spans, r.sp)
@@ -254,7 +272,7 @@ func (m *minimizer) dropRules(workers []*worker) {
 		}
 		for _, r := range unused {
 			for _, name := range r.names {
-				if said[name] {
+				if said[name] || r.wide && strings.Contains(output, "No rule to make target") {
 					needed[name] = true
 				}
 			}
@@ -295,4 +313,111 @@ func (m *minimizer) dropRules(workers []*worker) {
 		}
 		return [][]*block{blocks[:len(blocks)/2], blocks[len(blocks)/2:]}
 	})
+}
+
+// settleMakefiles finds out which conditions hold, by having make itself note the
+// ones that it gets to. It deletes the branches that are never taken, and the
+// conditions that come out the same each time.
+func (m *minimizer) settleMakefiles(w *worker) {
+	if err := w.sync(m.current); err != nil {
+		return
+	}
+	file, err := os.CreateTemp("", "boil_branches_")
+	if err != nil {
+		return
+	}
+	file.Close()
+	notes := file.Name()
+	defer os.Remove(notes)
+	byFile := map[string][]*block{}
+	for _, path := range m.paths {
+		f := m.files[path]
+		if !isMakefile(path) || f.keep || f.lines == nil || m.current.gone[path] {
+			continue
+		}
+		_, blocks := m.makeRules(path)
+		if len(blocks) == 0 {
+			continue
+		}
+		marks := map[int]string{}
+		mark := func(name string) string { return "$(file >>" + notes + "," + path + ":" + name + ")\n" }
+		for _, b := range blocks {
+			for i := 0; i+1 < len(b.lines) && !b.recipe; i++ {
+				marks[b.lines[i].end-1] = mark(fmt.Sprint(b.lines[i].start))
+			}
+		}
+		text := strings.Builder{}
+		text.WriteString(mark("read"))
+		for i, piece := range f.lines {
+			if m.alive(path, i) {
+				text.WriteString(piece)
+				text.WriteString(marks[i])
+			}
+		}
+		if os.WriteFile(filepath.Join(w.dir, path), []byte(text.String()), 0644) == nil {
+			byFile[path] = blocks
+		}
+	}
+	w.clean()
+	w.patient = true
+	ok, output := w.run()
+	data, _ := os.ReadFile(notes)
+	for path := range byFile {
+		w.write(path, m.current)
+	}
+	if !ok {
+		m.explain("Marking the conditions in makefiles failed", output)
+		return
+	}
+	count := map[string]int{}
+	for _, line := range strings.Split(string(data), "\n") {
+		count[line]++
+	}
+	var c candidate
+	settled, total := 0, 0
+	for path, blocks := range byFile {
+		taken := func(at int) int { return count[path+":"+fmt.Sprint(at)] }
+		if count[path+":read"] == 0 {
+			continue
+		}
+		for _, b := range blocks {
+			total++
+			if b.recipe || b.outer != nil && b.outer.recipe {
+				continue
+			}
+			sum, most := 0, 0
+			for _, sp := range b.lines[:len(b.lines)-1] {
+				sum, most = sum+taken(sp.start), max(most, taken(sp.start))
+			}
+			reached := count[path+":read"]
+			if b.outer != nil {
+				reached = 0
+				for _, sp := range b.outer.lines[:len(b.outer.lines)-1] {
+					if sp.start < b.sp.start {
+						reached = taken(sp.start)
+					}
+				}
+			}
+			switch {
+			case sum == 0:
+				c.spans = append(c.spans, b.sp)
+				settled++
+				continue
+			case most == sum && sum == reached: // always the same one
+				c.spans = append(c.spans, b.lines...)
+				settled++
+			}
+			for i, sp := range b.lines[:len(b.lines)-1] {
+				if body := (span{path: path, start: sp.end, end: b.lines[i+1].start}); taken(sp.start) == 0 && body.end > body.start {
+					c.spans = append(c.spans, body)
+				}
+			}
+		}
+	}
+	m.note("make always decides %d of %d conditions in the same way", settled, total)
+	if len(c.spans) > 0 {
+		if ok, output := m.try(w, c); !ok {
+			m.explain("Settling the conditions in makefiles failed", output)
+		}
+	}
 }

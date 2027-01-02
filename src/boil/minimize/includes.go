@@ -183,8 +183,8 @@ func (m *minimizer) dropIncludes(workers []*worker) {
 		return
 	}
 	in := m.newIncludes()
-	byFile := map[string][]span{}
-	total := 0
+	byFile, defines := map[string][]span{}, map[string][]span{}
+	total, flags := 0, 0
 	for _, path := range m.paths {
 		f := m.files[path]
 		if extension(path) != ".c" || f.keep || f.infos == nil || m.current.gone[path] || m.used[path] != usedItself {
@@ -194,8 +194,26 @@ func (m *minimizer) dropIncludes(workers []*worker) {
 			byFile[path] = spans
 			total += len(spans)
 		}
+		// Settings for headers, such as #define DISABLE_WARNINGS
+		for i, info := range f.infos {
+			if info.directive && flagRe.MatchString(info.code) && m.alive(path, i) {
+				defines[path] = append(defines[path], span{path: path, start: i, end: i + 1})
+				flags++
+			}
+		}
 	}
 	m.note("found %d #include lines that %d files can do without", total, len(byFile))
+	m.dropByFile(workers, byFile, "#include lines")
+	m.note("found %d macros without a value in %d .c files", flags, len(defines))
+	m.dropByFile(workers, defines, "macros without a value")
+}
+
+var flagRe = regexp.MustCompile(`^#\s*define\s+[a-zA-Z]\w*\s*$`)
+
+// dropByFile deletes lines from many files at once. A file that fails to compile
+// gets all of its own back.
+func (m *minimizer) dropByFile(workers []*worker, byFile map[string][]span, what string) {
+	total := len(byFile)
 	w := workers[0]
 	w.keepGoing = true
 	defer func() { w.keepGoing = false }()
@@ -208,7 +226,7 @@ func (m *minimizer) dropIncludes(workers []*worker) {
 		if ok {
 			return
 		}
-		m.explain("Removing #include lines failed", output)
+		m.explain("Removing "+what+" failed", output)
 		before := len(byFile)
 		for _, found := range complaints(output) {
 			delete(byFile, found.path)

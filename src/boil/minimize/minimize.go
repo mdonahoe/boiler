@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,6 +49,8 @@ type file struct {
 	keep    bool
 	mixed   bool // not C itself, but with C in it, such as a grammar
 	mode    fs.FileMode
+	guarded int        // the #ifndef before that
+	guard   int        // the line with the #define that keeps it from being read twice, or -1
 	parents []string   // files that include or import this one
 	words   [][]string // the names on each line, filled in by wordsAt
 	groups  [][]int    // the #if, #else and #endif lines of each conditional
@@ -347,7 +350,7 @@ func (m *minimizer) load() error {
 			m.missing = append(m.missing, path)
 			continue // deleted from the working tree already
 		}
-		f := &file{path: path, mode: info.Mode()}
+		f := &file{path: path, mode: info.Mode(), guard: -1}
 		for _, glob := range m.opts.Keep {
 			full, _ := filepath.Match(glob, path)
 			base, _ := filepath.Match(glob, filepath.Base(path))
@@ -370,8 +373,13 @@ func (m *minimizer) load() error {
 				}
 				f.mixed = !isMakefile(path) && embedsC(path, f.lines)
 				f.infos = scanBraces(f.lines, isC(path) || f.mixed)
-				f.groups = conditionalGroups(f.infos)
-				f.tails = commentTails(f.infos)
+				if isC(path) {
+					f.guarded, f.guard = f.findGuard()
+				}
+				if !isMakefile(path) { // where dir/*.o isn't a comment
+					f.groups = conditionalGroups(f.infos)
+					f.tails = commentTails(f.infos)
+				}
 				f.weight = make([]int, len(f.lines))
 				for i, line := range f.lines {
 					text := strings.TrimSpace(line)
@@ -504,6 +512,11 @@ func (m *minimizer) apply(s *state, c candidate) (*state, int) {
 				}
 			}
 		}
+		// A header without its guard only causes trouble later.
+		if at := f.guard; at >= 0 && !n.gone[path] && dead[at] && !dead[f.guarded] && (old == nil || !old[at]) {
+			dead[at] = false
+			weight -= f.weight[at]
+		}
 		// Nor only one end of a comment, which would hide the code after it.
 		for _, tail := range f.tails {
 			first, last := tail[0], tail[1]
@@ -533,6 +546,7 @@ type worker struct {
 	dir     string
 	state   *state
 	exact   bool // compile with the project's own flags
+	fresh   bool // delete what was built before each trial
 	patient bool // allow for a build where much has to be compiled again
 	// keepGoing makes a build report the errors in every file, not just the first.
 	keepGoing bool
@@ -1025,45 +1039,69 @@ func touchesBuild(c candidate) bool {
 	return false
 }
 
+// sample shows what a trial of a single part is about.
+func (m *minimizer) sample(c candidate) string {
+	if len(c.spans) != 1 {
+		return ""
+	}
+	sp := c.spans[0]
+	if sp.start >= sp.end {
+		return ", " + sp.path // an empty file
+	}
+	line := sp.start
+	for line < sp.end-1 && m.files[sp.path].infos != nil && m.files[sp.path].infos[line].code == "" {
+		line++
+	}
+	return fmt.Sprintf(", %s:%d %.50s", sp.path, line+1, strings.TrimSpace(m.files[sp.path].lines[line]))
+}
+
 // try runs the candidate and keeps it if the command passes.
 func (m *minimizer) try(w *worker, c candidate) (bool, string) {
 	for attempt := 0; attempt < 6; attempt++ {
-		m.mu.Lock()
-		base, version := m.current, m.version
-		next, weight := m.apply(base, c)
-		if weight == 0 {
-			m.mu.Unlock()
-			return true, ""
+		if ok, raced, output := m.tryOnce(w, c); !raced {
+			return ok, output
 		}
-		m.trials++
-		m.mu.Unlock()
-		if err := w.sync(next); err != nil {
-			m.mu.Lock()
-			m.runErr = err
-			m.mu.Unlock()
-			return false, err.Error()
-		}
-		if c.spans[0].whole {
-			w.clean()
-		}
-		w.patient = weight > 1000 || len(c.spans) > 50 || touchesBuild(c)
-		ok, output := w.run()
-		m.note("trial of %d lines in %d parts: %v", weight, len(c.spans), ok)
-		if !ok {
-			return false, output
-		}
-		m.mu.Lock()
-		if m.version == version {
-			m.current = next
-			m.version++
-			m.accepted++
-			m.pending = append(m.pending, c)
-			m.mu.Unlock()
-			return true, ""
-		}
-		m.mu.Unlock() // something else was accepted meanwhile: check them together
 	}
 	return false, ""
+}
+
+// tryOnce is like try, but if something else was accepted meanwhile, it only
+// reports that. Then c has passed but isn't kept, as the two may not go together.
+func (m *minimizer) tryOnce(w *worker, c candidate) (ok, raced bool, output string) {
+	m.mu.Lock()
+	version := m.version
+	next, weight := m.apply(m.current, c)
+	if weight == 0 {
+		m.mu.Unlock()
+		return true, false, ""
+	}
+	m.trials++
+	m.mu.Unlock()
+	if err := w.sync(next); err != nil {
+		m.mu.Lock()
+		m.runErr = err
+		m.mu.Unlock()
+		return false, false, err.Error()
+	}
+	if w.fresh || slices.ContainsFunc(c.spans, func(sp span) bool { return sp.whole }) {
+		w.clean() // what was made from a deleted file must go too
+	}
+	w.patient = weight > 1000 || len(c.spans) > 50 || touchesBuild(c)
+	ok, output = w.run()
+	m.note("trial of %d lines in %d parts: %v%s", weight, len(c.spans), ok, m.sample(c))
+	if !ok {
+		return false, false, output
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.version != version {
+		return true, true, ""
+	}
+	m.current = next
+	m.version++
+	m.accepted++
+	m.pending = append(m.pending, c)
+	return true, false, ""
 }
 
 // confirm checks the accepted deletions with a clean build and the project's own
@@ -1211,7 +1249,9 @@ func (m *minimizer) drain(workers []*worker, queue []candidate) {
 		return out
 	}
 	queue = weigh(queue)
-	for len(queue) > 0 && !m.expired() && m.runErr == nil {
+	// What passed while something else was accepted. These go together in one trial.
+	var passed []candidate
+	for len(queue)+len(passed) > 0 && !m.expired() && m.runErr == nil {
 		// Work in batches so that a clean check never races with a trial.
 		batchEnd := time.Now().Add(20 * time.Second)
 		var wg sync.WaitGroup
@@ -1223,30 +1263,43 @@ func (m *minimizer) drain(workers []*worker, queue []candidate) {
 				defer wg.Done()
 				for {
 					m.mu.Lock()
-					for len(queue) == 0 && busy > 0 {
+					for len(queue)+len(passed) == 0 && busy > 0 {
 						cond.Wait()
 					}
-					if len(queue) == 0 || time.Now().After(batchEnd) || m.expired() || m.runErr != nil {
+					if len(queue)+len(passed) == 0 || time.Now().After(batchEnd) || m.expired() || m.runErr != nil {
 						cond.Broadcast()
 						m.mu.Unlock()
 						return
 					}
-					best := 0
-					for i := range queue {
-						if queue[i].rank() > queue[best].rank() {
-							best = i
+					var parts []candidate
+					if len(passed) >= len(workers)-1 || len(queue) == 0 {
+						parts, passed = passed, nil
+					} else {
+						best := 0
+						for i := range queue {
+							if queue[i].rank() > queue[best].rank() {
+								best = i
+							}
 						}
+						parts = []candidate{queue[best]}
+						queue = append(queue[:best], queue[best+1:]...)
 					}
-					c := queue[best]
-					queue = append(queue[:best], queue[best+1:]...)
 					busy++
 					m.mu.Unlock()
 
-					ok, _ := m.try(w, c)
+					var c candidate
+					for _, part := range parts {
+						c.spans = append(c.spans, part.spans...)
+					}
+					ok, raced, _ := m.tryOnce(w, c)
 
 					m.mu.Lock()
 					busy--
-					if !ok {
+					if raced {
+						passed = append(passed, parts...)
+					} else if !ok && len(parts) > 1 {
+						queue = append(queue, weigh(parts)...)
+					} else if !ok {
 						m.failed[c.key()] = true
 						queue = append(queue, weigh(m.split(c))...)
 					}
@@ -1600,6 +1653,35 @@ func (m *minimizer) dropFiles(workers []*worker) {
 	}
 	empty := m.emptyFiles()
 	m.note("found %d files with no code left", len(empty))
+	m.dropAll(workers, empty)
+	var hollow []string
+	for _, path := range m.paths {
+		if m.isHollow(path) {
+			hollow = append(hollow, path)
+		}
+	}
+	m.note("found %d .c files with no functions left", len(hollow))
+	m.dropAll(workers, hollow)
+	m.dropOthers(workers)
+}
+
+// isHollow reports whether a .c file has no function left, so that the program
+// may do without it.
+func (m *minimizer) isHollow(path string) bool {
+	f := m.files[path]
+	if extension(path) != ".c" || f.keep || f.infos == nil || m.current.gone[path] || m.used[path] != usedItself {
+		return false
+	}
+	for _, u := range f.units {
+		if f.kindOf(u) == 'f' && isDefinition(f.infos[u.start:u.end]) && m.weightOf(m.unitSpan(path, u)) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// dropAll deletes as many of these files as it can, with the lines that name them.
+func (m *minimizer) dropAll(workers []*worker, empty []string) {
 	groups := [][]string{empty}
 	for len(groups) > 0 && !m.expired() && m.runErr == nil {
 		group := groups[0]
@@ -1627,7 +1709,13 @@ func (m *minimizer) dropFiles(workers []*worker) {
 		for _, path := range group {
 			base := filepath.Base(path)
 			object := strings.TrimSuffix(base, filepath.Ext(base)) + ".o"
-			if !names[path] && !names[base] && !names[object] && !names[strings.TrimSuffix(path, filepath.Ext(path))+".o"] && !badFiles[path] {
+			defines := false
+			for _, u := range m.files[path].units {
+				for _, name := range u.names {
+					defines = defines || names[name]
+				}
+			}
+			if !defines && !names[path] && !names[base] && !names[object] && !names[strings.TrimSuffix(path, filepath.Ext(path))+".o"] && !badFiles[path] {
 				rest = append(rest, path)
 			}
 		}
@@ -1639,6 +1727,10 @@ func (m *minimizer) dropFiles(workers []*worker) {
 		}
 	}
 
+}
+
+// dropOthers deletes the files that the program no longer needs in other ways.
+func (m *minimizer) dropOthers(workers []*worker) {
 	for _, c := range m.generatedHeaders() {
 		if m.expired() || m.runErr != nil {
 			return

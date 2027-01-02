@@ -358,6 +358,31 @@ func (m *minimizer) uncompiled(seen sight) (branches, wrappers []span) {
 	return branches, wrappers
 }
 
+var ifndefRe = regexp.MustCompile(`^#\s*ifndef\s+(\w+)`)
+
+// findGuard returns the line of the #ifndef and the line with the #define that keeps a header from being read
+// twice, which is -1 if there is none.
+func (f *file) findGuard() (from, at int) {
+	name := ""
+	for i, info := range f.infos {
+		if info.code == "" {
+			continue
+		}
+		if name != "" {
+			if match := defineRe.FindStringSubmatch(info.code); match != nil && match[1] == name {
+				return from, i
+			}
+			return 0, -1
+		}
+		match := ifndefRe.FindStringSubmatch(info.code)
+		if match == nil {
+			return 0, -1
+		}
+		name, from = match[1], i
+	}
+	return 0, -1
+}
+
 // isGuard reports whether an #if covers all of a file's code and starts with a
 // #define, as in a header that protects itself from being included twice.
 func (m *minimizer) isGuard(f *file, first, last int) bool {

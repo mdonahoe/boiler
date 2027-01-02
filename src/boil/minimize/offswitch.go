@@ -575,12 +575,12 @@ func (m *minimizer) check(w *worker, c candidate) (bool, string) {
 	if err := w.sync(next); err != nil {
 		return false, err.Error()
 	}
-	if len(c.spans) > 0 && c.spans[0].whole {
+	if w.fresh || len(c.spans) > 0 && c.spans[0].whole {
 		w.clean() // what was made from a deleted file must go too
 	}
 	w.patient = weight > 1000 || len(c.spans) > 50 || touchesBuild(c)
 	ok, output := w.run()
-	m.note("trial of %d lines in %d parts: %v", weight, len(c.spans), ok)
+	m.note("trial of %d lines in %d parts: %v%s", weight, len(c.spans), ok, m.sample(c))
 	return ok, output
 }
 
