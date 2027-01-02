@@ -50,6 +50,7 @@ type file struct {
 	parents []string   // files that include or import this one
 	words   [][]string // the names on each line, filled in by wordsAt
 	groups  [][]int    // the #if, #else and #endif lines of each conditional
+	tails   [][2]int   // comments that start after some code: that line, and the last line
 }
 
 // state records deletions. Values are treated as immutable once shared.
@@ -346,6 +347,7 @@ func (m *minimizer) load() error {
 				}
 				f.infos = scanBraces(f.lines, isC(path) || embedsC(path, f.lines))
 				f.groups = conditionalGroups(f.infos)
+				f.tails = commentTails(f.infos)
 				f.weight = make([]int, len(f.lines))
 				for i, line := range f.lines {
 					text := strings.TrimSpace(line)
@@ -476,6 +478,24 @@ func (m *minimizer) apply(s *state, c candidate) (*state, int) {
 						weight -= f.weight[i]
 					}
 				}
+			}
+		}
+		// Nor only one end of a comment, which would hide the code after it.
+		for _, tail := range f.tails {
+			first, last := tail[0], tail[1]
+			if n.gone[path] {
+				break
+			}
+			if f.infos[last].code != "" && dead[first] != dead[last] {
+				for _, i := range tail {
+					if dead[i] && (old == nil || !old[i]) {
+						dead[i] = false
+						weight -= f.weight[i]
+					}
+				}
+			}
+			for i := first + 1; i < last || (i == last && f.infos[i].code == ""); i++ {
+				dead[i] = dead[first]
 			}
 		}
 	}

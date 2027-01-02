@@ -35,6 +35,7 @@ type lineInfo struct {
 	code      string
 	low, net  int  // lowest and final bracket depth, relative to the line's start
 	directive bool // C preprocessor line, including continuations
+	open      bool // whether a comment goes on after the line
 }
 
 func scanBraces(lines []string, c bool) []lineInfo {
@@ -84,12 +85,30 @@ func scanBraces(lines []string, c bool) []lineInfo {
 			}
 		}
 		continued = directive && strings.HasSuffix(strings.TrimRight(line, " \t\r\n"), "\\")
-		infos[i] = lineInfo{code: strings.TrimSpace(code.String()), low: low, net: depth, directive: directive}
+		infos[i] = lineInfo{code: strings.TrimSpace(code.String()), low: low, net: depth, directive: directive, open: inComment}
 	}
 	return infos
 }
 
-// segment splits a file into nested units.
+// commentTails finds the comments that start on a line with code and end on a
+// later one. What follows the code isn't part of the next statement.
+func commentTails(infos []lineInfo) (tails [][2]int) {
+	for i := 0; i < len(infos); i++ {
+		if infos[i].code == "" || !infos[i].open {
+			continue
+		}
+		last := i + 1
+		for last < len(infos)-1 && infos[last].open && infos[last].code == "" {
+			last++
+		}
+		if last < len(infos) {
+			tails = append(tails, [2]int{i, last})
+		}
+		i = last - 1
+	}
+	return tails
+}
+
 // embedsC reports whether a file of some other kind, such as a yacc grammar,
 // holds C code.
 func embedsC(path string, lines []string) bool {
@@ -107,6 +126,7 @@ func embedsC(path string, lines []string) bool {
 	return includes > 0 && closers > 0
 }
 
+// segment splits a file into nested units.
 func segment(path string, lines []string) []*unit {
 	mixed := embedsC(path, lines)
 	if usesBraces(path) || mixed {
@@ -441,8 +461,8 @@ func conditionals(infos []lineInfo) [][2]int {
 	var stack []int
 	var ranges [][2]int
 	for i, info := range infos {
-		if !info.directive {
-			continue
+		if !info.directive || !strings.HasPrefix(info.code, "#") {
+			continue // or a later line of a macro, which may start with "if"
 		}
 		word := strings.TrimSpace(strings.TrimPrefix(info.code, "#"))
 		if strings.HasPrefix(word, "if") {
