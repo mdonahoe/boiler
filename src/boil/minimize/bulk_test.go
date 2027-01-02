@@ -208,6 +208,25 @@ func TestMacroForAHeader(t *testing.T) {
 	}
 }
 
+// A member with the name of a function doesn't mention it.
+func TestMemberNamedLikeAFunction(t *testing.T) {
+	needs(t, "gcc", "make")
+	project(t, map[string]string{
+		"Makefile": "a: a.c\n\tgcc -o a a.c\n",
+		"a.c": "typedef int(check)(int);\nstruct opts {\n\tint sort:1;\n\tint (*walk)(int);\n};\nstatic void sort(int n)\n{\n\tn++;\n}\nint walk(int n)\n{\n\treturn n;\n}\n" +
+			"static int zero(int n)\n{\n\treturn n - 1;\n}\nint main(void)\n{\n\tstruct opts o = { .sort = 1, .walk = zero }, *p = &o;\n\treturn p->walk(1) + o.sort + 1;\n}\n",
+	})
+	if err := Sweep(Options{Command: []string{"sh", "-c", "make -s a && ./a"}, Limit: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	text := left("a.c")
+	for _, gone := range []string{"check", "void sort", "int walk(int"} {
+		if strings.Contains(text, gone) {
+			t.Errorf("%s is unused:\n%s", gone, text)
+		}
+	}
+}
+
 func TestComplaints(t *testing.T) {
 	output := "a mixed log\n" + compileMark + "\n" +
 		"a.c:3:5: error: 'x' undeclared (first use in this function); did you mean 'y'?\n    3 |   x = 1;\n" +
@@ -221,5 +240,25 @@ func TestComplaints(t *testing.T) {
 	}
 	if c := found[0]; c.path != "a.c" || c.line != 3 || c.excerpt != "  x = 1;" || strings.Contains(c.text, "'y'") {
 		t.Errorf("got %+v", c)
+	}
+}
+
+// A table can mention functions that never run.
+func TestFunctionsThatOnlyATableMentions(t *testing.T) {
+	needs(t, "gcc", "gcov", "make")
+	project(t, map[string]string{
+		"Makefile": "a: a.o b.o\n\tgcc -o a a.o b.o\n%.o: %.c\n\tgcc -c -o $@ $<\n",
+		"b.h":      "int two(void);\nint maybe(void);\n",
+		"b.c":      "#include \"b.h\"\nint two(void)\n{\n\treturn 2;\n}\nint maybe(void)\n{\n\treturn 3;\n}\n",
+		"a.c": "#include <string.h>\n#include \"b.h\"\nstatic int one(void)\n{\n\treturn 1;\n}\n" +
+			"static struct {\n\tconst char *name;\n\tint (*f)(void);\n} table[] = {\n\t{ \"one\", one },\n\t{ \"two\", two },\n};\n" +
+			"int main(int argc, char **argv)\n{\n\tfor (unsigned i = 0; i < sizeof(table) / sizeof(table[0]); i++)\n\t\tif (!strcmp(table[i].name, argv[1]))\n" +
+			"\t\t\treturn table[i].f() - 1;\n\treturn argc > 5 && maybe();\n}\n",
+	})
+	if err := Run(Options{Command: []string{"sh", "-c", "make -s a && ./a one"}, Level: LevelBlocks, Limit: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if all := left("a.c") + left("b.c") + left("b.h"); strings.Contains(all, "two") {
+		t.Errorf("two never runs:\n%s", all)
 	}
 }
