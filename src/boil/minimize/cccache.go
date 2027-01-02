@@ -52,6 +52,7 @@ func installShims(dir string) ([]string, error) {
 	// so that make's own job control keeps working.
 	if real, err := exec.LookPath("make"); err == nil {
 		script := fmt.Sprintf(`#!/bin/sh
+if [ -n "$%[4]s" ]; then echo "$@" >>"$%[4]s/%[5]s"; fi
 if [ -z "$%[1]s" ] || [ -n "$BOIL_IN_MAKE" ]; then exec '%[2]s' "$@"; fi
 BOIL_IN_MAKE=1 '%[2]s' $%[3]s "$@" 2>>"$%[1]s"
 code=$?
@@ -61,7 +62,7 @@ if [ $code != 0 ]; then
 fi
 cat "$%[1]s" >&2
 exit $code
-`, errorsEnv, real, keepGoingEnv)
+`, errorsEnv, real, keepGoingEnv, traceEnv, makeArgsFile)
 		if err := os.WriteFile(filepath.Join(bin, "make"), []byte(script), 0755); err != nil {
 			return nil, err
 		}

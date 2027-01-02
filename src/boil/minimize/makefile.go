@@ -11,8 +11,11 @@ import (
 
 func isMakefile(path string) bool {
 	base := filepath.Base(path)
-	return base == "Makefile" || base == "makefile" || base == "GNUmakefile" || filepath.Ext(base) == ".mk"
+	return base == "Makefile" || base == "makefile" || base == "GNUmakefile" || filepath.Ext(base) == ".mk" || makePartRe.MatchString(base)
 }
+
+// makePartRe matches the names of files that makefiles include, such as config.mak.uname.
+var makePartRe = regexp.MustCompile(`\.mak(?:\.|$)`)
 
 var pieceRe = regexp.MustCompile(`[ \t]*[^ \t\n]+|[ \t]*\n|[ \t]+`)
 

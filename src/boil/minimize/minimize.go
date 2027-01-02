@@ -117,6 +117,7 @@ type minimizer struct {
 	runErr    error
 	started   time.Time
 	leftovers []span            // not worth splitting up until the end of a pass
+	targets   []string          // what the command asked make for
 	postponed []span            // files to try deleting once there is less to build
 	missing   []string          // tracked files that are gone already
 	undone    []undone          // large deletions that only passed without the project's own flags
@@ -210,6 +211,7 @@ func Run(opts Options) error {
 	unread := first.unread()
 	if dir, err := filepath.EvalSymlinks(first.dir); err == nil {
 		m.notice(dir, readTrace(trace))
+		m.targets = readTargets(trace)
 	}
 	s.Used = m.used
 	first.close()
@@ -1756,6 +1758,9 @@ func (m *minimizer) dropUnused(workers []*worker) {
 	m.dropStubs(workers, seen, functions)
 	m.dropDead(workers)
 	m.dropUnlinked(workers)
+	m.dropIncludes(workers)
+	m.dropDead(workers)
+	m.dropRules(workers)
 	m.confirm()
 	m.redo()
 }
