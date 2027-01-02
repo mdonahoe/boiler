@@ -423,6 +423,53 @@ func (f *file) wordsAt(i int) []string {
 
 var notTypes = map[string]bool{"return": true, "goto": true, "case": true, "else": true, "sizeof": true, "do": true, "struct": true, "enum": true, "union": true}
 
+// namesAt returns the words on a line that can mention something, which leaves out
+// the members in a.member and a->member.
+func (f *file) namesAt(i int) []string {
+	code := f.code(f.path, i)
+	if !strings.Contains(code, ".") && !strings.Contains(code, "->") {
+		return f.wordsAt(i)
+	}
+	var names []string
+	for _, at := range wordRe.FindAllStringIndex(code, -1) {
+		before := strings.TrimRight(code[:at[0]], " \t")
+		if strings.HasSuffix(before, "->") || (strings.HasSuffix(before, ".") && !strings.HasSuffix(before, "...")) {
+			continue
+		}
+		names = append(names, code[at[0]:at[1]])
+	}
+	return names
+}
+
+var calledRe = regexp.MustCompile(`^[^={]*\w\s*\(\s*[^*\s]`)
+
+// kindOf says what a unit is: 'm' for a macro, 's' for a struct or union, 'f' for a
+// function or its declaration, or 0.
+func (f *file) kindOf(u *unit) byte {
+	code := ""
+	for i := u.start; i < u.end && len(code) < 1000; i++ {
+		if info := f.infos[i]; info.code != "" {
+			if code == "" && info.directive {
+				return 'm'
+			}
+			if !info.directive {
+				code += info.code + " "
+			}
+		}
+	}
+	switch {
+	case structRe.MatchString(code) && !strings.Contains(outsideBraces(code), "=") && !strings.Contains(outsideBraces(code), "("):
+		return 's'
+	case strings.HasPrefix(code, "typedef"):
+		return 0
+	case calledRe.MatchString(code):
+		return 'f'
+	}
+	return 0
+}
+
+var structRe = regexp.MustCompile(`^(?:typedef\s+)?(?:struct|union)\s+\w*\s*\{`)
+
 // isLocal reports whether name on line i is a parameter or a variable of the
 // function around it, which only happens to share the name.
 func (f *file) isLocal(i int, name string) bool {

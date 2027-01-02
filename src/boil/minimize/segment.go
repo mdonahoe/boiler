@@ -367,6 +367,7 @@ func opensNext(infos []lineInfo, i, to int) bool {
 var macroLineRe = regexp.MustCompile(`^(?:static\s+)?[A-Z][A-Z0-9_]*\s*\(.*\)$`)
 var loneCallRe = regexp.MustCompile(`^\w+\s*\(.*\)$`)
 var reservedRe = regexp.MustCompile(`^_[A-Z_]`)
+var functionTypeRe = regexp.MustCompile(`^typedef\b[^(]*\(\s*(\w+)\s*\)\s*\(`)
 var tagRe = regexp.MustCompile(`\b(?:struct|union|enum)\s+([A-Za-z_]\w*)\s*(?:\{|$)`)
 var enumRe = regexp.MustCompile(`^(?:typedef\s+)?enum\b`)
 
@@ -416,6 +417,9 @@ func definedNames(infos []lineInfo) []string {
 		decl = decl[:eq]
 	}
 	decl = skipLeadingMacro(decl)
+	if m := functionTypeRe.FindStringSubmatch(decl); m != nil {
+		return append(names, m[1])
+	}
 	if open := strings.Index(decl, "("); open >= 0 && !strings.HasPrefix(strings.TrimSpace(decl[open+1:]), "*") {
 		words := wordRe.FindAllString(decl[:open], -1)
 		if len(words) == 0 {

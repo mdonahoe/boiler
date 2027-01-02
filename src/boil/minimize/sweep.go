@@ -108,7 +108,7 @@ func Sweep(opts Options) error {
 		}
 		w.clean()
 		if ok, old := w.run(); !ok {
-			if more := newErrors(old, output); len(more) > 0 {
+			if more := m.causedBy(spans, newErrors(old, output)); len(more) > 0 {
 				return fmt.Errorf("the code already fails, and sweeping adds errors, so nothing was swept:\n  %s", strings.Join(more[:min(len(more), 10)], "\n  "))
 			}
 			m.current, still = swept, old
@@ -138,6 +138,27 @@ func Sweep(opts Options) error {
 	}
 	sort.Strings(s.Learned)
 	return s.save()
+}
+
+// causedBy leaves out the names that the linker misses but that spans don't define:
+// it only gets to those once the code compiles.
+func (m *minimizer) causedBy(spans []span, errors []string) (ours []string) {
+	defined := map[string]bool{}
+	for _, sp := range spans {
+		for name := range m.definedIn(sp) {
+			defined[name] = true
+		}
+	}
+	for _, text := range errors {
+		other := strings.Contains(text, "undefined reference")
+		for name := range quotedNames(text) {
+			other = other && !defined[name]
+		}
+		if !other {
+			ours = append(ours, text)
+		}
+	}
+	return ours
 }
 
 // newErrors returns the errors in after that are not in before. It leaves out line

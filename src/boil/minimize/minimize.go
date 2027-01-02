@@ -804,7 +804,7 @@ func (m *minimizer) wholeFile(path string) candidate {
 			continue
 		}
 		for i, line := range p.lines {
-			if includeRe.MatchString(line) && strings.Contains(line, base) {
+			if includeRe.MatchString(line) && strings.Contains(line, base) && !isSystemInclude(line) {
 				c.spans = append(c.spans, span{path: parent, start: i, end: i + 1})
 			}
 		}
@@ -848,14 +848,17 @@ func (m *minimizer) deadUnits(needed map[string]bool) []span {
 		names []string
 		words []string
 		live  bool
+		kind  byte // 'f' for a function, 'm' for a macro, 's' for a struct
 	}
 	global := map[string][]*node{}
 	private := map[string]map[string][]*node{} // by file
 	macros := map[string][]*node{}             // the private ones, which headers included after them can see
 	var nodes, queue []*node
+	// The words of a struct can't mention a function: a member may have the same name.
+	from := byte(0)
 	mark := func(found []*node) {
 		for _, n := range found {
-			if !n.live {
+			if !n.live && !(from == 's' && n.kind == 'f') {
 				n.live = true
 				queue = append(queue, n)
 			}
@@ -904,12 +907,13 @@ func (m *minimizer) deadUnits(needed map[string]bool) []span {
 			for i := u.start; i < u.end; i++ {
 				if dead == nil || !dead[i] {
 					weight += f.weight[i]
-					n.words = append(n.words, f.wordsAt(i)...)
+					n.words = append(n.words, f.namesAt(i)...)
 				}
 			}
 			if weight == 0 {
 				continue
 			}
+			n.kind = f.kindOf(u)
 			nodes = append(nodes, n)
 			if len(u.names) == 0 {
 				n.live = true
@@ -919,7 +923,7 @@ func (m *minimizer) deadUnits(needed map[string]bool) []span {
 			for _, name := range u.names {
 				if own {
 					private[path][name] = append(private[path][name], n)
-					if strings.HasPrefix(m.firstCode(path, u), "#") {
+					if n.kind == 'm' {
 						macros[name] = append(macros[name], n)
 					}
 				} else {
@@ -940,6 +944,7 @@ func (m *minimizer) deadUnits(needed map[string]bool) []span {
 	for len(queue) > 0 {
 		n := queue[len(queue)-1]
 		queue = queue[:len(queue)-1]
+		from = n.kind
 		words(n.sp.path, n.words)
 	}
 	var found []*node
@@ -1748,6 +1753,8 @@ func (m *minimizer) dropUnused(workers []*worker) {
 		m.dropMost(workers, m.withoutNeededLabels(blocks), noNames)
 		m.dropDead(workers)
 	}
+	m.dropStubs(workers, seen, functions)
+	m.dropDead(workers)
 	m.dropUnlinked(workers)
 	m.confirm()
 	m.redo()
@@ -1882,4 +1889,17 @@ func (m *minimizer) dropDead(workers []*worker) {
 		}
 		learn(m.narrowDown(workers, spans, m.definedIn))
 	}
+}
+
+var systemIncludeRe = regexp.MustCompile(`^\s*#\s*include\s*<([^>]+)>`)
+
+// isSystemInclude reports whether a line includes a header of the system, even if
+// one of the project's files has the same name.
+func isSystemInclude(line string) bool {
+	match := systemIncludeRe.FindStringSubmatch(line)
+	if match == nil {
+		return false
+	}
+	_, err := os.Stat(filepath.Join("/usr/include", match[1]))
+	return err == nil
 }
