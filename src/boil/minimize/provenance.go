@@ -247,12 +247,39 @@ func (m *minimizer) dropUncompiledFiles(workers []*worker) {
 		}
 	}
 	m.note("found %d files that aren't compiled, and %d that are also mentioned", len(rest), len(mentioned))
-	m.dropFileSpans(workers, rest)
-	m.dropFileSpans(workers, mentioned)
+	// Finding out which few lines are needed can wait until there is less to build.
+	lines, _ := m.size(m.current)
+	m.dropFileSpans(workers, rest, lines/50)
+	m.dropFileSpans(workers, mentioned, lines/50)
+}
+
+// dropPostponed tries again the files that were left for later.
+func (m *minimizer) dropPostponed(workers []*worker) {
+	var files []span
+	for _, sp := range m.postponed {
+		if !m.current.gone[sp.path] {
+			files = append(files, sp)
+		}
+	}
+	m.postponed = nil
+	if len(files) > 0 && !m.expired() && m.runErr == nil {
+		m.dropFileSpans(workers, files, 0)
+	}
 }
 
 // dropFileSpans deletes files, with what makefiles and listings say about them.
-func (m *minimizer) dropFileSpans(workers []*worker, files []span) {
+// It postpones sets that have fewer lines than smallest.
+func (m *minimizer) dropFileSpans(workers []*worker, files []span, smallest int) {
+	small := func(files []span) bool {
+		if len(files) == 0 || smallest == 0 {
+			return false
+		}
+		if _, lines := m.apply(m.current, candidate{spans: files}); lines >= smallest {
+			return false
+		}
+		m.postponed = append(m.postponed, files...)
+		return true
+	}
 	listed := m.listings()
 	w := workers[0]
 	w.keepGoing = true
@@ -283,6 +310,10 @@ func (m *minimizer) dropFileSpans(workers []*worker, files []span) {
 	}
 	var unsure []span
 	for len(files) > 0 && !m.expired() && m.runErr == nil {
+		if small(files) {
+			files = nil
+			break
+		}
 		ok, output := m.try(w, with(files))
 		if ok {
 			files = nil
@@ -298,7 +329,7 @@ func (m *minimizer) dropFileSpans(workers []*worker, files []span) {
 	}
 	var queue []candidate
 	for _, set := range [][]span{files, unsure} {
-		if len(set) > 0 {
+		if len(set) > 0 && !small(set) {
 			queue = append(queue, candidate{spans: set})
 		}
 	}
@@ -314,7 +345,13 @@ func (m *minimizer) dropFileSpans(workers []*worker, files []span) {
 				half := len(c.spans) / 2
 				guilty, rest = c.spans[:half], c.spans[half:]
 			}
-			return []candidate{{spans: rest}, {spans: guilty}}
+			var parts []candidate
+			for _, set := range [][]span{rest, guilty} {
+				if !small(set) {
+					parts = append(parts, candidate{spans: set})
+				}
+			}
+			return parts
 		})
 }
 

@@ -45,6 +45,7 @@ func main() {
 	sameAs := flag.String("same-output-as", "", "with --minimize: the command must also print exactly what it prints at this commit")
 	cut := flag.String("cut", "", "after --minimize: delete these names or files, their uses, and what only they needed (comma-separated)")
 	need := flag.String("need", "", "after --minimize: stop suggesting these names (comma-separated)")
+	sweep := flag.Bool("sweep", false, "after an edit by hand: delete whatever the edit left unused. Give it your check command the first time")
 	suggest := flag.Bool("suggest", false, "after --minimize: show which names to cut to free the most code")
 	jobs := flag.Int("jobs", 0, "with --minimize: number of parallel trials (default: number of CPUs)")
 	ignoreDirty := flag.Bool("ignore-dirty", false, "Allow boiling of git additions, even though they might get lost")
@@ -100,19 +101,25 @@ func main() {
 	// Remaining args are the command
 	command := flag.Args()
 
-	if *cut != "" || *need != "" || *suggest {
+	if *cut != "" || *need != "" || *suggest || *sweep {
 		var err error
+		cutLimit := 100 * time.Second // callers often have a time limit of two minutes
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "time" {
+				cutLimit = *limit
+			}
+		})
 		switch {
 		case *cut != "":
-			cutLimit := 100 * time.Second // callers often have a time limit of two minutes
-			flag.Visit(func(f *flag.Flag) {
-				if f.Name == "time" {
-					cutLimit = *limit
-				}
-			})
 			err = minimize.Cut(strings.Split(*cut, ","), cutLimit)
 		case *need != "":
 			err = minimize.Need(strings.Split(*need, ","))
+		case *sweep:
+			options := minimize.Options{Command: command, Limit: cutLimit, SameAs: *sameAs}
+			if *keep != "" {
+				options.Keep = strings.Split(*keep, ",")
+			}
+			err = minimize.Sweep(options)
 		default:
 			err = minimize.Suggest()
 		}

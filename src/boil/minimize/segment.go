@@ -145,10 +145,60 @@ func segment(path string, lines []string) []*unit {
 	return segmentIndent(lines, 0, len(lines))
 }
 
+// acrossBranches returns the depth after a directive: each branch of an #if starts
+// at the depth that the #if was at.
+func acrossBranches(code string, atIf []int, depth int) ([]int, int) {
+	word := strings.TrimSpace(strings.TrimPrefix(code, "#"))
+	switch {
+	case strings.HasPrefix(word, "if"):
+		return append(atIf, depth), depth
+	case strings.HasPrefix(word, "el") && len(atIf) > 0:
+		return atIf, atIf[len(atIf)-1]
+	case strings.HasPrefix(word, "endif") && len(atIf) > 0:
+		return atIf[:len(atIf)-1], depth
+	}
+	return atIf, depth
+}
+
+// balanced reports whether the brackets of a file match, whichever branch of each
+// #if is taken. If not, a closing brace in the first column has to end a unit.
+func balanced(infos []lineInfo) bool {
+	depth := 0
+	var atIf []int
+	after := []int{} // the depth at the end of the first branch of each open #if, or -1
+	for _, info := range infos {
+		if !info.directive {
+			if depth+info.low < 0 {
+				return false
+			}
+			depth += info.net
+			continue
+		}
+		word := strings.TrimSpace(strings.TrimPrefix(info.code, "#"))
+		ended := depth
+		if n := len(after) - 1; n >= 0 && (strings.HasPrefix(word, "el") || strings.HasPrefix(word, "endif")) {
+			if after[n] >= 0 && after[n] != ended {
+				return false
+			}
+			after[n] = ended
+		}
+		atIf, depth = acrossBranches(info.code, atIf, depth)
+		switch {
+		case strings.HasPrefix(word, "if"):
+			after = append(after, -1)
+		case strings.HasPrefix(word, "endif") && len(after) > 0:
+			after = after[:len(after)-1]
+		}
+	}
+	return depth == 0
+}
+
 func segmentBraces(lines []string, infos []lineInfo, from, to int, top bool) []*unit {
 	var units []*unit
 	start, first, depth := from, -1, 0
 	previous := -1 // the last line with code on it
+	exact := top && balanced(infos[from:to])
+	var atIf []int // the depth at each #if that is open
 	flush := func(end int) {
 		if first >= 0 {
 			u := &unit{start: start, end: end}
@@ -169,6 +219,9 @@ func segmentBraces(lines []string, infos []lineInfo, from, to int, top bool) []*
 	for i := from; i < to; i++ {
 		info := infos[i]
 		if info.directive {
+			if exact {
+				atIf, depth = acrossBranches(info.code, atIf, depth)
+			}
 			if top && first >= 0 && depth == 0 && (apartRe.MatchString(info.code) ||
 				(first == previous && loneCallRe.MatchString(infos[first].code))) {
 				flush(previous + 1) // a macro call with no semicolon after it
@@ -231,7 +284,7 @@ func segmentBraces(lines []string, infos []lineInfo, from, to int, top bool) []*
 			continue
 		}
 		depth += info.net
-		if top && strings.HasPrefix(lines[i], "}") && !indentedNext(lines, infos, i+1, to) {
+		if top && !exact && strings.HasPrefix(lines[i], "}") && !indentedNext(lines, infos, i+1, to) {
 			// Recover from brackets left unbalanced by #if branches. The line may
 			// open a new one, as in "} table[] = {".
 			depth = info.net - info.low

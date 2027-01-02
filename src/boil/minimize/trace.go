@@ -35,7 +35,8 @@ func traceCompile(dir, compiler string, flags []string, source string) {
 	if err != nil {
 		return
 	}
-	active := map[string]map[int]bool{}
+	// A file with nothing in it for the compiler counts too.
+	active := map[string]map[int]bool{source: {}}
 	file, line := "", 0
 	mark := func(n int) {
 		if active[file] == nil {
@@ -47,6 +48,9 @@ func traceCompile(dir, compiler string, flags []string, source string) {
 		if m := markerRe.FindStringSubmatch(text); m != nil {
 			line, _ = strconv.Atoi(m[1])
 			file = m[2]
+			if active[file] == nil {
+				active[file] = map[int]bool{}
+			}
 			if strings.Contains(m[3], " 2") {
 				mark(line - 1) // back from an #include on the line before
 			}
@@ -66,9 +70,13 @@ func traceCompile(dir, compiler string, flags []string, source string) {
 		if err != nil {
 			continue
 		}
+		if result[full] == nil {
+			result[full] = []int{}
+		}
 		for n := range lines {
 			result[full] = append(result[full], n)
 		}
+		sort.Ints(result[full])
 	}
 	if data, err := json.Marshal(result); err == nil {
 		if f, err := os.CreateTemp(dir, "trace_"); err == nil {
@@ -153,6 +161,9 @@ func (m *minimizer) lineSets(dir string, seen map[string]map[int]bool) map[strin
 		if !f.holdsC() || f.keep {
 			continue
 		}
+		if result[path] == nil {
+			result[path] = map[int]bool{}
+		}
 		index := m.liveLines(path)
 		for n := range numbers {
 			if n >= 1 && n <= len(index) {
@@ -178,6 +189,7 @@ var lineDirectiveRe = regexp.MustCompile(`^#\s*(?:line\b|\d)`)
 // whether it could run, and whether it did.
 type sight struct {
 	compiled, known, ran map[string]map[int]bool
+	each                 []map[string][]int // the line numbers that each compile saw, in order
 }
 
 // watch builds and runs the command once to see what it uses.
@@ -190,6 +202,15 @@ func (m *minimizer) watch(compiled, ran bool) (s sight) {
 	collect := func(dir string) {
 		if compiled {
 			s.compiled = m.lineSets(dir, readTrace(trace))
+			for _, one := range readTraces(trace) {
+				own := map[string][]int{}
+				for full, numbers := range one {
+					if path, err := filepath.Rel(dir, full); err == nil && m.files[path] != nil {
+						own[path] = numbers
+					}
+				}
+				s.each = append(s.each, own)
+			}
 		}
 		if ran {
 			known, seen := readCoverage(dir)
@@ -210,16 +231,23 @@ func (m *minimizer) watch(compiled, ran bool) (s sight) {
 	return s
 }
 
-// readTrace reads what traceCompile wrote.
-func readTrace(trace string) map[string]map[int]bool {
-	seen := map[string]map[int]bool{}
+// readTraces reads what traceCompile wrote for each compile.
+func readTraces(trace string) (all []map[string][]int) {
 	entries, _ := os.ReadDir(trace)
 	for _, entry := range entries {
 		data, _ := os.ReadFile(filepath.Join(trace, entry.Name()))
 		var found map[string][]int
-		if json.Unmarshal(data, &found) != nil {
-			continue
+		if json.Unmarshal(data, &found) == nil {
+			all = append(all, found)
 		}
+	}
+	return all
+}
+
+// readTrace puts together what all compiles saw.
+func readTrace(trace string) map[string]map[int]bool {
+	seen := map[string]map[int]bool{}
+	for _, found := range readTraces(trace) {
 		for name, lines := range found {
 			if seen[name] == nil {
 				seen[name] = map[int]bool{}
@@ -230,6 +258,32 @@ func readTrace(trace string) map[string]map[int]bool {
 		}
 	}
 	return seen
+}
+
+// sometimesOff returns a function that reports whether any compile saw the file
+// but not the lines from one index up to another. A compile doesn't count if it
+// left out everything between outer and its end, where those lines are.
+func (m *minimizer) sometimesOff(path string, seen sight) func(from, to, outer, end int) bool {
+	var views [][]int
+	for _, one := range seen.each {
+		if lines, ok := one[path]; ok {
+			views = append(views, lines)
+		}
+	}
+	index := m.liveLines(path)
+	return func(from, to, outer, end int) bool {
+		number := func(i int) int { return sort.SearchInts(index, i) + 1 }
+		has := func(lines []int, a, b int) bool {
+			at := sort.SearchInts(lines, number(a))
+			return at < len(lines) && lines[at] < number(b)
+		}
+		for _, lines := range views {
+			if !has(lines, from, to) && has(lines, outer, end) {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // uncompiled returns two sets of deletions: branches of #if that were never
@@ -243,17 +297,20 @@ func (m *minimizer) uncompiled(seen sight) (branches, wrappers []span) {
 		for _, info := range f.infos {
 			generated = generated || (info.directive && lineDirectiveRe.MatchString(info.code))
 		}
-		if generated || len(active) == 0 {
-			continue // #line makes the compiler report some other file's lines
-		}
 		// Some lines of a file that is copied into another can't be told apart.
 		sure := m.used == nil || m.used[path] == usedItself
-		for _, group := range conditionalGroups(f.infos) {
+		if generated || (len(active) == 0 && !sure) {
+			continue // #line makes the compiler report some other file's lines
+		}
+		off := m.sometimesOff(path, seen)
+		groups := conditionalGroups(f.infos)
+		for _, group := range groups {
 			if !alive(group[0]) {
 				continue
 			}
 			var inner []span
 			live, unclear := 0, false
+			liveFrom, liveTo := 0, 0
 			for b := 0; b+1 < len(group); b++ {
 				used := false
 				for i := f.directiveEnd(group[b]); i < group[b+1]; i++ {
@@ -265,6 +322,7 @@ func (m *minimizer) uncompiled(seen sight) (branches, wrappers []span) {
 				}
 				if used {
 					live++
+					liveFrom, liveTo = f.directiveEnd(group[b]), group[b+1]
 					continue
 				}
 				start := f.directiveEnd(group[b])
@@ -282,7 +340,15 @@ func (m *minimizer) uncompiled(seen sight) (branches, wrappers []span) {
 				continue
 			}
 			branches = append(branches, inner...)
-			if live == 1 && !unclear && !m.isGuard(f, group[0], last) {
+			outer, end := 0, len(f.lines)
+			for _, g := range groups { // the closest branch around this one
+				for b := 0; b+1 < len(g); b++ {
+					if g[b] < group[0] && last < g[b+1] && g[b] >= outer {
+						outer, end = f.directiveEnd(g[b]), g[b+1]
+					}
+				}
+			}
+			if live == 1 && !unclear && !m.isGuard(f, group[0], last) && !off(liveFrom, liveTo, outer, end) {
 				for _, i := range group {
 					wrappers = append(wrappers, span{path: path, start: i, end: f.directiveEnd(i)})
 				}
@@ -292,9 +358,17 @@ func (m *minimizer) uncompiled(seen sight) (branches, wrappers []span) {
 	return branches, wrappers
 }
 
-// isGuard reports whether an #if covers all of a file's code, as in a header
-// that protects itself from being included twice.
+// isGuard reports whether an #if covers all of a file's code and starts with a
+// #define, as in a header that protects itself from being included twice.
 func (m *minimizer) isGuard(f *file, first, last int) bool {
+	for i := f.directiveEnd(first); i < last; i++ {
+		if code := f.infos[i].code; code != "" {
+			if word := strings.TrimSpace(strings.TrimPrefix(code, "#")); !strings.HasPrefix(word, "define") {
+				return false
+			}
+			break
+		}
+	}
 	for i, w := range f.weight {
 		if w > 0 && (i < first || i > last) {
 			return false

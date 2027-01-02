@@ -117,6 +117,8 @@ type minimizer struct {
 	runErr    error
 	started   time.Time
 	leftovers []span            // not worth splitting up until the end of a pass
+	postponed []span            // files to try deleting once there is less to build
+	missing   []string          // tracked files that are gone already
 	undone    []undone          // large deletions that only passed without the project's own flags
 	learned   map[string]bool   // names that looked unused but turned out to be needed
 	scratch   []string          // directories to remove if interrupted
@@ -340,6 +342,7 @@ func (m *minimizer) load() error {
 		}
 		info, err := os.Lstat(filepath.Join(m.root, path))
 		if err != nil {
+			m.missing = append(m.missing, path)
 			continue // deleted from the working tree already
 		}
 		f := &file{path: path, mode: info.Mode()}
@@ -848,6 +851,7 @@ func (m *minimizer) deadUnits(needed map[string]bool) []span {
 	}
 	global := map[string][]*node{}
 	private := map[string]map[string][]*node{} // by file
+	macros := map[string][]*node{}             // the private ones, which headers included after them can see
 	var nodes, queue []*node
 	mark := func(found []*node) {
 		for _, n := range found {
@@ -859,6 +863,9 @@ func (m *minimizer) deadUnits(needed map[string]bool) []span {
 	}
 	words := func(path string, names []string) {
 		for _, name := range names {
+			if filepath.Ext(path) != ".c" {
+				mark(macros[name])
+			}
 			own := private[path][name]
 			mark(own)
 			hidden := false // whether a static function hides any other of that name
@@ -912,6 +919,9 @@ func (m *minimizer) deadUnits(needed map[string]bool) []span {
 			for _, name := range u.names {
 				if own {
 					private[path][name] = append(private[path][name], n)
+					if strings.HasPrefix(m.firstCode(path, u), "#") {
+						macros[name] = append(macros[name], n)
+					}
 				} else {
 					global[name] = append(global[name], n)
 				}
@@ -1276,11 +1286,12 @@ func (m *minimizer) minimize(unread []span) error {
 		m.learned = map[string]bool{}
 
 		// The cheapest large deletions come first, so that there is less to build.
-		m.dropDead(workers)
 		switch m.opts.Level {
 		case LevelDead:
+			m.dropDead(workers)
 			m.dropUnlinked(workers)
 		case LevelSwitches:
+			m.dropDead(workers)
 			m.useOffSwitches(workers, m.offSwitches())
 			m.dropDead(workers)
 			m.dropUnlinked(workers)
@@ -1292,6 +1303,7 @@ func (m *minimizer) minimize(unread []span) error {
 			m.useOffSwitches(workers, switches)
 			m.dropDead(workers)
 		}
+		m.dropPostponed(workers)
 		m.dropFiles(workers)
 		m.confirm() // so that this much is safe
 		var wrappers []span
@@ -1397,6 +1409,26 @@ var commonWords = map[string]bool{
 
 var errorFileRe = regexp.MustCompile(`(?m)^(?:\S*ld: )?([^\s:]+):(?:\d+:\d+: (?:fatal )?error:|\(\.text)`)
 var quotedRe = regexp.MustCompile("(?:'|`|\u2018)[^'`\u2018\u2019\\n]+(?:'|\u2019)")
+
+// withMatchingBrackets leaves out the spans that would delete only one of a pair of
+// brackets, as can happen around an #if.
+func (m *minimizer) withMatchingBrackets(spans []span) (good []span) {
+	for _, sp := range spans {
+		f := m.files[sp.path]
+		depth := 0
+		for i := sp.start; i < sp.end; i++ {
+			if m.alive(sp.path, i) {
+				depth += f.infos[i].net
+			}
+		}
+		if depth == 0 {
+			good = append(good, sp)
+		} else {
+			m.note("brackets don't match in %s:%d-%d", sp.path, sp.start+1, sp.end)
+		}
+	}
+	return good
+}
 
 // tryLearning tries to delete all of spans at once. If something was still
 // needed, the errors usually say what it was, so it brings that back and tries
@@ -1559,23 +1591,7 @@ func (m *minimizer) dropFiles(workers []*worker) {
 	if m.expired() || m.runErr != nil {
 		return
 	}
-	var empty []string
-	for _, path := range m.paths {
-		f := m.files[path]
-		if !isC(path) || f.keep || m.current.gone[path] || f.lines == nil {
-			continue
-		}
-		left := false
-		for i, info := range f.infos {
-			if m.alive(path, i) && info.code != "" && !(info.directive && harmlessRe.MatchString(info.code)) {
-				left = true
-				break
-			}
-		}
-		if !left {
-			empty = append(empty, path)
-		}
-	}
+	empty := m.emptyFiles()
 	m.note("found %d files with no code left", len(empty))
 	groups := [][]string{empty}
 	for len(groups) > 0 && !m.expired() && m.runErr == nil {
@@ -1705,7 +1721,6 @@ func (m *minimizer) dropUnused(workers []*worker) {
 	blocks, functions := m.unexecuted(seen)
 	m.note("found %d branches that aren't compiled, %d #if lines that decide nothing, %d functions and %d blocks that never run",
 		len(branches), len(wrappers), len(functions), len(blocks))
-	m.dropMost(workers, append(branches, wrappers...), noNames)
 	// Empty functions rather than delete them: something may still mention them.
 	// What only they used then goes too.
 	var bodies []span
@@ -1714,7 +1729,18 @@ func (m *minimizer) dropUnused(workers []*worker) {
 			bodies = append(bodies, body)
 		}
 	}
-	m.dropMost(workers, bodies, noNames)
+	bodies, blocks = m.withMatchingBrackets(bodies), m.withMatchingBrackets(blocks)
+	// Later trials are quicker when the most is gone.
+	sets := [][]span{append(branches, wrappers...), bodies}
+	weigh := func(set []span) int {
+		_, lines := m.apply(m.current, candidate{spans: set})
+		return lines
+	}
+	if weigh(sets[1]) > weigh(sets[0]) {
+		sets[0], sets[1] = sets[1], sets[0]
+	}
+	m.dropMost(workers, sets[0], noNames)
+	m.dropMost(workers, sets[1], noNames)
 	m.dropDead(workers)
 	m.confirm()
 	m.redo()
@@ -1781,7 +1807,7 @@ func (m *minimizer) narrowDown(workers []*worker, spans []span, namesOf func(spa
 		return spans[i].start < spans[j].start
 	})
 	_, total := m.apply(m.current, candidate{spans: spans})
-	smallest := max(12, total/500)
+	smallest := max(12, total/100)
 	narrow(m, workers, m.split(candidate{spans: spans}), func(c candidate) candidate { return c }, func(candidate) {},
 		func(c candidate, output string) []candidate {
 			if _, lines := m.apply(m.current, c); len(c.spans) == 1 || lines < smallest {

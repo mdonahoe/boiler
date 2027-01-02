@@ -82,6 +82,7 @@ type blamer struct {
 	dir     string // where the trial was built, if it is still there
 	from    *origins
 	copies  map[string][]place
+	guarded map[string][]int // the deleted #if lines around each word
 }
 
 func (m *minimizer) newBlamer(s *state, spans []span, namesOf func(span) map[string]bool) *blamer {
@@ -134,6 +135,9 @@ func (b *blamer) blame(output string) (guilty map[int]bool, unexplained int) {
 					found.spans = append(found.spans, b.starts[name]...)
 				}
 			}
+		}
+		if len(found.spans) == 0 {
+			found.spans = b.around(names)
 		}
 		if len(found.spans) == 0 {
 			found.spans = b.near(c)
@@ -295,6 +299,42 @@ func (b *blamer) inFunction(c complaint, names map[string]bool) (found culprits)
 				found.exact = true
 				break
 			}
+		}
+	}
+	return found
+}
+
+// around finds the deleted #if lines around what is left of a name's definition.
+func (b *blamer) around(names map[string]bool) (found []int) {
+	if b.guarded == nil {
+		b.guarded = map[string][]int{}
+		for path, list := range b.byPath {
+			f := b.m.files[path]
+			starts := map[int]int{}
+			for _, i := range list {
+				if sp := b.spans[i]; sp.start < len(f.infos) && f.infos[sp.start].directive {
+					starts[sp.start] = i
+				}
+			}
+			for _, group := range f.groups {
+				i, ok := starts[group[0]]
+				if !ok {
+					continue
+				}
+				last := group[len(group)-1]
+				for j := group[0] + 1; j < last; j++ {
+					for _, word := range f.wordsAt(j) {
+						if at := b.guarded[word]; len(at) == 0 || at[len(at)-1] != i {
+							b.guarded[word] = append(b.guarded[word], i)
+						}
+					}
+				}
+			}
+		}
+	}
+	for name := range names {
+		if !commonWords[name] {
+			found = append(found, b.guarded[name]...)
 		}
 	}
 	return found
