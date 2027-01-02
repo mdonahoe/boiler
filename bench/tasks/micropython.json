@@ -1,0 +1,33 @@
+{
+  "repository": "https://github.com/micropython/micropython",
+  "tag": "v1.30.0",
+  "commit": "f96cd97824d6b037593a27a8a39709ccb8df538b",
+  "prepare": "bench/tasks/micropython/prepare.sh",
+  "hidden_cases": false,
+  "vendored": [],
+  "features": [
+    "`make micropython` builds the unix port, `ports/unix/build-standard/micropython`, using the settings in `Makefile`.",
+    "`micropython script.py`, with exactly that argument and its output going to a pipe or file, runs a script that uses only what is listed here. It prints exactly what it does now and has the same exit status.",
+    "Values: `None`, `True`, `False`, integers within 62 bits (decimal or hexadecimal), ASCII strings in single, double or triple quotes, with the escapes `\\n`, `\\t`, `\\r`, `\\\\`, `\\'`, `\\\"`, `\\xhh` and a backslash at the end of a line, lists, tuples and dicts, nested in any way, and how `print`, `str` and `repr` show them.",
+    "Operators: `+ - * // % ** & | ^ ~ << >>`, comparisons, also chained, `in`, `is`, `and`, `or`, `not`, `x if c else y`, and the assignments such as `+=`; `+`, `*` and comparing for strings, lists and tuples; indexes and slices `[a:b]`; and `'...' % values` with `%s %r %d %x %X %c %%`, a width, and the flags `-`, `0`, `+` and space.",
+    "Statements: assignment, also to several targets, attributes, items and nested tuples; `del`; `if`, `while`, `for`, `break`, `continue`, `pass`; list comprehensions; comments, docstrings, `;`, lines continued in brackets or with a backslash, indenting with spaces or tabs, and Windows line ends.",
+    "Functions: `def` and `lambda`, with defaults, keyword arguments, `*args` in definitions and calls, `return`, recursion, closures, `global` and `nonlocal`.",
+    "Classes: attributes, methods, a single base class, `super()`, and the special methods `__init__`, `__str__`, `__repr__`, `__eq__`, `__lt__` and `__add__`.",
+    "Exceptions: `raise`, and `try` with `except`, `else` and `finally`; `Exception`, `ValueError`, `TypeError`, `KeyError`, `IndexError`, `AttributeError`, `NameError`, `ZeroDivisionError`, `RuntimeError` and classes derived from them; and `str` and `repr` of an exception.",
+    "Builtins: `print` (with `sep` and `end`), `len`, `range` (to loop over, or as the argument of another builtin), `int` (of a decimal string), `str`, `repr`, `bool`, `list`, `tuple`, `dict`, `abs`, `min` and `max` (with `key`), `sum`, `sorted` (with `key` and `reverse`), `enumerate`, `zip`, `isinstance`, `ord` and `chr`.",
+    "Methods: `join split strip replace find count startswith endswith upper lower isdigit` of strings; `append pop insert extend remove index count sort reverse` of lists; `get pop keys values items` of dicts, where the last three are only to loop over, or the argument of a builtin.",
+    "Mistakes in such a script raise the same exceptions with the same messages as now, such as an unknown name, wrong types or arguments, a missing key, or recursion that never ends. An exception that isn't caught prints the same traceback, and so does a syntax error, before anything runs. If `script.py` doesn't exist, there is a message on standard error.",
+    "A script can go on creating objects for as long as it likes, as unused ones are freed."
+  ],
+  "not_needed": [
+    "Every other command-line option, interactive use, reading a script from standard input, and environment variables.",
+    "`import` and every module; files, `input`, threads, signals, `exit`; `.mpy` files, frozen code, `mpy-cross`, native code and inline assembly.",
+    "Floating point (so also `/`) and complex numbers, integers beyond 62 bits, sets, bytes, and characters outside ASCII.",
+    "Every other statement, form of expression or part of the syntax, such as `assert`, `with`, `yield`, `async`, decorators, annotations, `else` after a loop, `raise ... from`, starred targets, `**kwargs`, keyword-only parameters, `:=`, slices with a step, assigning to slices, comprehensions other than of lists, f-strings, raw strings, other escapes, and strings joined by being next to each other.",
+    "Every other builtin, method, special method, exception and attribute of a built-in object, and other arguments of those listed, such as `split(',', 1)`, `int('ff', 16)` or `dict(a=1)`; `'%.3s'`, `'%*d'` and `'%(name)s'`.",
+    "Several base classes, classes based on built-in types other than exceptions, metaclasses, properties, and `super()` in a class without a base.",
+    "The order of a dict with several keys: scripts never show it. Printing functions, classes, or objects that have neither `__str__` nor `__repr__`.",
+    "Running out of memory, names of more than 255 characters, calls with more than 255 arguments, functions too large to compile, and a `script.py` that exists but can't be read.",
+    "Other ports, variants, boards and build settings, drivers, MicroPython's own tests, tools the build doesn't use, documentation, examples, installing, and support for other platforms."
+  ]
+}

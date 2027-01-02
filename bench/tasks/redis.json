@@ -1,0 +1,25 @@
+{
+  "repository": "https://github.com/redis/redis",
+  "tag": "8.12.2",
+  "commit": "048c952b2e2625af56ed152431a18556804a322d",
+  "prepare": "bench/tasks/redis/prepare.sh",
+  "hidden_cases": false,
+  "vendored": [],
+  "features": [
+    "`make redis-server` builds `redis-server`, using the settings in `Makefile`.",
+    "`./redis-server --port 0 --unixsocket FILE --save \"\"`, with exactly those arguments, starts a server with no keys, which listens on the Unix socket FILE only. FILE may be left over from an earlier server. SIGTERM makes it remove FILE and exit with status 0.",
+    "`GET key`, `DEL key [key ...]` and `SET key value` answer exactly as they do now. SET also takes the options NX, XX and GET, in any order and number. Names of commands and options may be in any case.",
+    "Keys and values can hold any bytes, and be empty or megabytes long. There can be thousands of keys.",
+    "Wrong commands get the same error as now, and the connection goes on: a command that doesn't exist, a wrong number of arguments, a wrong SET option, NX together with XX.",
+    "Commands can be sent as arrays of bulk strings or inline, as a line of words with or without quotes. Many can be sent at once, and one can arrive in many pieces. Requests that break the protocol get the same error as now, and then the server closes that connection only.",
+    "It serves many clients at once, including ones that read their answers late, and ones that leave at any point."
+  ],
+  "not_needed": [
+    "Every other command, and what a name of another real command, or a name with a zero byte in it, answers. Every other SET option: EX, PX, EXAT, PXAT, KEEPTTL, IFEQ, IFNE, IFDEQ and IFDNE, and so any key that expires.",
+    "Every other argument and configuration setting, configuration files, and starting under another name, such as `redis-sentinel`. Everything it prints or logs, and its reports of crashes.",
+    "TCP, TLS, other ways to listen, RESP3, passwords and access control, limits on memory, more than a few hundred clients at once, and the special treatment of `POST` and `Host:` lines.",
+    "Saving and loading data, replication, clusters, sentinel, transactions, scripts, modules, publish and subscribe, key events, statistics, slow logs, threads for input and output, and defragmentation.",
+    "What it only does after running for more than a second, such as closing idle clients and freeing spare memory. What happens when starting fails, when memory runs out, and with other signals. How much memory it uses, and how fast it is, as long as the check passes.",
+    "`redis-cli`, `redis-benchmark`, the other programs and modules, redis's own test suite and tools, documentation, installing, and support for other platforms."
+  ]
+}
