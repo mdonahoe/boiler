@@ -115,3 +115,20 @@ func TestSweepBringsBackWhatIsNeeded(t *testing.T) {
 		t.Errorf("only other is unused:\n%s", text)
 	}
 }
+
+// The build stops at the first file that fails, so the second error only comes up later.
+func TestSweepWithAnErrorThatWasHidden(t *testing.T) {
+	needs(t, "gcc", "make")
+	project(t, map[string]string{
+		"Makefile": "a: a.o b.o\n\tgcc -o a a.o b.o\n%.o: %.c a.h\n\tgcc -c -o $@ $<\n",
+		"a.h":      "int b(int n);\n",
+		"a.c":      "#include \"a.h\"\nstatic int unused(void)\n{\n\treturn 1;\n}\nint main(void)\n{\n\treturn b(0, 0);\n}\n",
+		"b.c":      "#include \"a.h\"\nint b(int n, int m)\n{\n\treturn n + m;\n}\n",
+	})
+	if err := Sweep(Options{Command: []string{"sh", "-c", "make -s a && ./a"}, Limit: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if text := left("a.c"); strings.Contains(text, "unused") || !strings.Contains(text, "main") {
+		t.Errorf("only the unused function should go:\n%s", text)
+	}
+}
