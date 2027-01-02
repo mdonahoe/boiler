@@ -37,3 +37,6 @@ Fixed after run 12, before scoring anything: scoring made its cases in a tempora
 renamed it, but two git cases (a linked worktree and a shared object store) hold absolute paths.
 They then failed for every version, the original included. Agents' own copies of the cases were
 always made in place, so no run was affected.
+
+The second git control run is void too: the account's usage limit stopped it part way. A third
+run replaces it, again whichever is better. Neither void run is scored.
