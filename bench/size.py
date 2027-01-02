@@ -1,4 +1,4 @@
-"""Counts the lines of code and files left, for scoring and for valid.py."""
+"""Counts the lines of code and files left, for scoring and for deletion_check.py."""
 
 import fnmatch
 import os

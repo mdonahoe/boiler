@@ -28,7 +28,7 @@ def measure(boil, project, minutes, log):
         place = os.path.join(tmp, "run")
         subprocess.run(BENCH + ["setup", project, "control", place], check=True, stdout=subprocess.DEVNULL)
         workspace, tools = os.path.join(place, "workspace"), os.path.join(place, "tools")
-        check = [sys.executable, os.path.join(tools, "check.py"), "--stop"]
+        check = [sys.executable, os.path.join(tools, "feature_check.py"), "--stop"]
         started = time.time()
         steps = []
         level = "dead"

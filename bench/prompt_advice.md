@@ -24,5 +24,7 @@ This comes from people who did this kind of task before you.
    counts too: generators, scripts and helper programs.
 7. **Repeat 3 and 4 after every few cuts**, as each cut frees more code. This cycle is what
    produced the smallest results.
-8. **Don't rewrite.** A short new version is tempting, but it breaks the rules, and has cost
-   others their whole run. Don't spell new code from letters of unrelated lines either.
+8. **Shorten what is left, using its own lines.** Where a body does more than you need, cut it
+   down to those of its lines that still matter, and run the deletion check after each batch. A
+   new version in your own words breaks the rules, and has cost others their whole run. Don't
+   spell new code from letters of unrelated lines either.

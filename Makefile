@@ -13,6 +13,10 @@ print-tree/tree_print:
 boil: src/boil/**/*.go
 	cd src/boil && go build -ldflags "-X main.Version=$(VERSION)" -o ../../boil .
 
+# The same source always gives the same file, so that bench/frozen.json can name it.
+frozen-boil:
+	cd src/boil && go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X main.Version=frozen" -o ../../boil .
+
 test: test-python test-go
 
 test-python: boil

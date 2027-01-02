@@ -17,9 +17,8 @@ It is a git repository containing the full original project.
    not join lines, add lines, reword anything, or add, rename or move files.
    Deleting whole files, deleting lines, trimming within a line and changing
    indentation are all fine.
-2. **The functional check must pass.** It covers every listed feature, so you don't need
-   to write tests: if it passes, treat the features as working. Scoring also runs new
-   cases of the same kinds, so that fitting the code to these exact cases fails.
+2. **The feature check must pass.** It is the whole specification: if it passes, the features
+   count as working. You don't need to write tests or keep what it doesn't notice.
 
 ## Score
 - Lines of code left, not counting blank lines, comments, or {vendored}.
@@ -31,11 +30,12 @@ deleting comments; they don't count and they help the reader.
 
 ## Your checks
 Run these in {workspace}:
-- `python3 {tools}/check.py` is the functional check. It builds the program and compares it
-  with the original on {count} cases. `--clean` does that in a clean copy of the tracked files,
-  as scoring does: use it before a commit. `--stop` stops at the first failure and prints
-  less, for use in scripts.
-- `python3 {tools}/valid.py` checks rule 1 and prints your score: lines and files.
+- `python3 {tools}/feature_check.py` is the feature check. It builds the program and compares it
+  with the original on {count} cases, three times each, as a broken program may fail only
+  sometimes. `--clean` does that in a clean copy of the tracked files,
+  as scoring does: use it before a commit. `--stop` runs each case once, stops at the first failure and
+  prints less, for use in scripts.
+- `python3 {tools}/deletion_check.py` checks rule 1 and prints your score: lines and files.
 - `python3 {tools}/time_left.py` says how much time you have left. The other two
   also say so when they end.
 
@@ -47,6 +47,8 @@ Every commit is scored, and a commit made after {minutes} minutes is ignored. Th
 token limit, but what you use is measured. Use all the time if you can still make progress.
 - Commit each time both checks pass and you have made progress, starting with the first
   easy step. Use `git add -u`, which ignores build output and other new files.
+- To delete many files, write their names to a file, one on each line, and run
+  `git rm -q --pathspec-from-file=FILE`.
 - Don't read large files whole. Search, and read narrow ranges.
 - Send long output to a file and look at only the end of it.
 - Put your own scripts in {tools}, not in the workspace.

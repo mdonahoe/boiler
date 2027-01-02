@@ -16,6 +16,7 @@ arm gets the same checks. See README.md.
 import argparse
 import datetime
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -30,7 +31,7 @@ BENCH_DIR = os.path.dirname(os.path.abspath(__file__))
 BOILER_DIR = os.path.dirname(BENCH_DIR)
 sys.path[:0] = [BOILER_DIR, BENCH_DIR]
 
-import check
+import feature_check as check
 from size import measure
 from tests.subset_rule import check_tree
 
@@ -72,6 +73,11 @@ def make_original(task, directory):
         shutil.copytree(os.path.join(BOILER_DIR, task["source"]), directory, symlinks=True)
     if "prepare" in task:
         subprocess.run(["sh", os.path.join(BOILER_DIR, task["prepare"])], cwd=directory, check=True)
+
+
+def kinds(task):
+    """The kinds of cases a task is scored with. "held" are hidden cases, which only the first round had."""
+    return ("check", "held") if task.get("hidden_cases", True) else ("check",)
 
 
 def load_cases(task_name):
@@ -117,6 +123,19 @@ def prepare_cases(task_name, task, cases, kind, directory):
         print(f"left out {len(dropped)} cases that vary or time out: {' '.join(dropped)}", file=sys.stderr)
 
 
+def frozen_hash():
+    with open(os.path.join(BENCH_DIR, "frozen.json")) as f:
+        return json.load(f)["sha256"]
+
+
+def check_frozen(path):
+    """Stop unless this is the boil that the round was approved with."""
+    with open(path, "rb") as f:
+        found = hashlib.sha256(f.read()).hexdigest()
+    if found != frozen_hash():
+        raise SystemExit(f"{path} isn't the frozen boil: its sha256 is {found}")
+
+
 def setup(task_name, arm, directory, minutes):
     task, cases = load_task(task_name), load_cases(task_name)
     directory = os.path.abspath(directory)
@@ -128,14 +147,14 @@ def setup(task_name, arm, directory, minutes):
     git(workspace, "config", "user.email", "bench@example.invalid")
     git(workspace, "add", "-A", "-f")
     git(workspace, "commit", "-qm", "original")
-    for path in ("bench/check.py", "bench/valid.py", "bench/size.py", "bench/time_left.py", "tests/subset_rule.py") + (("boil",) if arm == "boil" else ()):
+    for path in ("bench/feature_check.py", "bench/deletion_check.py", "bench/size.py", "bench/time_left.py", "tests/subset_rule.py") + (("boil",) if arm == "boil" else ()):
         shutil.copy(os.path.join(BOILER_DIR, path), tools)
     with open(os.path.join(BENCH_DIR, "tasks", task_name, "cases.py")) as f, open(os.path.join(tools, "cases.py"), "w") as g:
         code, found = re.subn(r', "held": \d+', "", f.read())  # the agent mustn't know the hidden cases
-        if found != 1:
+        if found != len(kinds(task)) - 1:
             raise RuntimeError("could not take the hidden seed out of cases.py")
         g.write(code)
-    with open(os.path.join(tools, "valid.json"), "w") as f:
+    with open(os.path.join(tools, "deletion_check.json"), "w") as f:
         json.dump({"workspace": workspace, **{k: task[k] for k in ("vendored", "c_like", "hash_like") if k in task}}, f)
     with open(os.path.join(directory, "minutes"), "w") as f:
         f.write(str(minutes))
@@ -178,7 +197,7 @@ def start(directory):
 
 
 def score(task_name, directory, commit="HEAD"):
-    """Score a commit: the rules, the cases the agent had, and others of the same kinds."""
+    """Score a commit: the rules, the cases the agent had, and the hidden ones if the task has any."""
     task, cases = load_task(task_name), load_cases(task_name)
     workspace = os.path.join(directory, "workspace")
     result = {"commit": subprocess.check_output(["git", "rev-parse", commit], cwd=workspace, text=True).strip()}
@@ -191,14 +210,14 @@ def score(task_name, directory, commit="HEAD"):
         result["violations"] = check_tree(os.path.join(original, "tree"), submission)
         result["size"] = measure(submission, task)
         errors = check.build(cases, submission)
-        for kind in ("check", "held"):
+        for kind in kinds(task):
             at = cached(f"{kind}-{task_name}", lambda path: prepare_cases(task_name, task, cases, kind, path))
             if errors:
                 result[kind] = {"passed": 0, "total": len(os.listdir(os.path.join(at, "cases"))), "failures": ["build failed: " + errors[-500:]]}
             else:
                 total, failures = check.compare(cases, os.path.join(submission, cases.PROGRAM), at)
                 result[kind] = {"passed": total - len(failures), "total": total, "failures": [name for name, _, _ in failures]}
-    result["good"] = not result["violations"] and all(result[k]["passed"] == result[k]["total"] for k in ("check", "held"))
+    result["good"] = not result["violations"] and all(result[k]["passed"] == result[k]["total"] for k in kinds(task))
     return result
 
 
@@ -308,10 +327,10 @@ def history(task_name, directory, transcript, minutes):
             "commit": commit[:10], "message": message, "minutes": round(elapsed, 1),
             "cost": round(sum(c for w, c in costs if w <= int(when))) if n else 0,
             "lines": result["size"]["lines"], "files": result["size"]["files"], "good": result["good"],
-            "violations": result["violations"][:5], "check": result["check"], "held": result["held"],
+            "violations": result["violations"][:5], **{k: result[k] for k in ("check", "held") if k in result},
         })
         print(json.dumps({k: v for k, v in points[-1].items() if k not in ("check", "held")}
-                         | {k: f"{points[-1][k]['passed']}/{points[-1][k]['total']}" for k in ("check", "held")}), file=sys.stderr, flush=True)
+                         | {k: f"{points[-1][k]['passed']}/{points[-1][k]['total']}" for k in ("check", "held") if k in points[-1]}), file=sys.stderr, flush=True)
     last = max(when for when, _ in costs)
     return {"task": task_name, "points": points, "minutes": round((last - start) / 60, 1),
             "cost": round(sum(c for _, c in costs))}

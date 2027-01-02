@@ -10,9 +10,9 @@ giving it `boil` help? The same task is given to three groups:
 So `control` against `advice` shows what the advice is worth, and `advice` against `boil`
 what the tool is worth. Every subject gets these, next to its workspace:
 
-- `check.py`, the feature check: hundreds of cases, compared with what the original does.
+- `feature_check.py`, the feature check: hundreds of cases, compared with what the original does.
   If it passes, the features count as working. Subjects don't have to write tests.
-- `valid.py`, the deletion check, which also prints the score.
+- `deletion_check.py`, the deletion check, which also prints the score.
 - `time_left.py`.
 
 ## Terms
@@ -30,11 +30,11 @@ What they work on:
 - **Task**: a project and the features to keep, such as git with `git log --oneline`.
 - **Group**: what a subject is given: control, advice or boil. `bench.py` calls it ARM.
 - **Run**: one subject doing one task, once. **Round**: a set of runs planned together.
-- **Feature check**: do the features still work? `check.py` runs it. Each input in it is a **case**.
-- **Deletion check**: was this made only by deleting? It enforces the **deletion rule**. `valid.py` runs it.
+- **Feature check**: do the features still work? `feature_check.py` runs it. Each input in it is a **case**.
+- **Deletion check**: was this made only by deleting? It enforces the **deletion rule**. `deletion_check.py` runs it.
 - **Valid commit**: one that passes both checks.
 - **Hidden cases**: more feature cases, which the subject never sees. Only the first round has them.
-- **Score**: the lines and files left. `valid.py` prints it too.
+- **Score**: the lines and files left. `deletion_check.py` prints it too.
 - **Result**: the smallest valid commit of a run. In the first round it must pass the hidden cases too.
 
 Avoid "test" alone: it could be a case, a run, or a project's own test suite.
@@ -44,7 +44,7 @@ Avoid "test" alone: it could be a case, a run, or a project's own test suite.
 ## Running it
 
 ```bash
-make boil
+make frozen-boil
 python3 bench/bench.py setup jq control /some/dir/jq-control   # prints the prompt
 python3 bench/bench.py start /some/dir/jq-control              # starts the clock
 # give the prompt to a fresh subject at once. When it's done:
@@ -68,6 +68,9 @@ python3 bench/proctor.py before jq control /some/dir/jq-control --hide-boiler
 python3 bench/proctor.py after /some/dir/jq-control /path/to/transcript.jsonl bench-runs/jq-control --push
 ```
 
+For the boil group, `before` builds the boil that the round was approved with, and stops if its hash isn't
+the one in `frozen.json`. `judge.py` then decides from the `run.json` files whether boil helped.
+
 `before` checks that the untouched project passes, times its build so that machines can be compared,
 and waits until nothing else uses the processors. `--hide-boiler` then empties this repository's
 folder, as it holds the hidden cases' seeds and earlier results. It refuses if anything isn't on
@@ -83,8 +86,8 @@ unless it finds something like an email address or a key. The transcript is neve
 
 1. it passes the deletion check (`tests/subset_rule.py` has the rule),
 2. it passes every case of the feature check, and
-3. it passes the held cases: others of the same random kinds, made with other seeds. These
-   only catch code that was fitted to the exact cases.
+3. it passes the hidden cases, if the task has any: others of the same random kinds, made with other
+   seeds. New tasks have none, and say `"hidden_cases": false`.
 
 Good commits are compared on lines of code left (no blanks, comments or vendored code),
 then files, and on time and cost. Cost is in input-token equivalents: output counts 5
@@ -126,6 +129,6 @@ are downloaded to `~/.cache/boil-bench` when first needed), vendored globs, and 
 to keep. `prepare` is an optional script that edits the original first. `c_like` and
 `hash_like` list extra extensions whose comments the line count should skip.
 
-Add `tasks/NAME/cases.py`, as described in `check.py`. The cases decide what "works" means,
-so cover each listed feature, with random cases as well as fixed ones. The whole check should
+Add `tasks/NAME/cases.py`, as described in `feature_check.py`. The cases decide what "works" means,
+so cover each listed feature, with random cases as well as fixed ones. One pass over them should
 take a few seconds, as subjects and boil run it hundreds of times.

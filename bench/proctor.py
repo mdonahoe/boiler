@@ -29,9 +29,9 @@ BOILER_DIR = os.path.dirname(BENCH_DIR)
 sys.path[:0] = [BOILER_DIR, BENCH_DIR]
 
 import bench
-import check
+import feature_check as check
 
-GIVEN = {"check.py", "valid.py", "size.py", "time_left.py", "subset_rule.py", "cases.py"}
+GIVEN = {"feature_check.py", "deletion_check.py", "size.py", "time_left.py", "subset_rule.py", "cases.py"}
 LICENSE = re.compile(r"(?:^|/)(?:licen[sc]e|copying|copyright|notice|authors)[^/]*$", re.I)
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]*\w")
 KEY = re.compile(r"sk-ant-|gh[pousr]_\w{20}|BEGIN [A-Z ]*PRIVATE KEY")
@@ -124,15 +124,20 @@ def before(args):
         raise SystemExit(f"{directory} already exists. Each run needs a new one.")
     copy = remote_copy() if args.hide_boiler else None
     if args.arm == "boil":
-        step("building boil")
-        subprocess.run(["make", "boil"], cwd=BOILER_DIR, check=True, stdout=subprocess.DEVNULL)
+        boil = os.path.join(BOILER_DIR, "boil")
+        if args.boil:
+            shutil.copy(args.boil, boil)
+        else:
+            step("building boil")
+            subprocess.run(["make", "frozen-boil"], cwd=BOILER_DIR, check=True, stdout=subprocess.DEVNULL)
+        bench.check_frozen(boil)
     step("preparing the project and its cases")
     begun = time.time()
     bench.setup(args.task, args.arm, directory, args.minutes)
     took = round(time.time() - begun)
     workspace, tools = os.path.join(directory, "workspace"), os.path.join(directory, "tools")
     step("checking that the untouched project passes")
-    result = subprocess.run([sys.executable, os.path.join(tools, "check.py"), "--clean"], cwd=workspace,
+    result = subprocess.run([sys.executable, os.path.join(tools, "feature_check.py"), "--clean"], cwd=workspace,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if result.returncode:
         raise SystemExit("The untouched project fails its check:\n" + result.stdout[-2000:])
@@ -304,6 +309,7 @@ def main():
     p.add_argument("dir")
     p.add_argument("--minutes", type=int, default=15)
     p.add_argument("--hide-boiler", action="store_true")
+    p.add_argument("--boil", help="use this copy of the frozen boil, where building it gives another file")
     p = commands.add_parser("after")
     p.add_argument("dir")
     p.add_argument("transcript")

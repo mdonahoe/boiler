@@ -5,7 +5,7 @@ prints little. **Start with it, on the untouched project**, instead of writing y
 scripts for those steps:
 ```
 cd {workspace}
-{tools}/boil --minimize --level dead --time 2m{keep} python3 {tools}/check.py --stop
+{tools}/boil --minimize --level dead --time 2m{keep} python3 {tools}/feature_check.py --stop
 ```
 Then run it again with `--level blocks`. The levels are:
 - `dead`: files and definitions that nothing uses.

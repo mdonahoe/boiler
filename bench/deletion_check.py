@@ -3,9 +3,9 @@
 Check that a reduced project still follows the benchmark's rules, and show its size.
 
 It looks at the files that git tracks, as they are now, committed or not, and uses the
-same code as the scoring. check.py tells whether the features still work.
+same code as the scoring. feature_check.py tells whether the features still work.
 
-setup copies this next to the agent's other tools, with its settings in valid.json.
+setup copies this next to the agent's other tools, with its settings in deletion_check.json.
 """
 
 import json
@@ -54,7 +54,7 @@ def export(workspace, directory):
 
 
 def main():
-    with open(os.path.join(HERE, "valid.json")) as f:
+    with open(os.path.join(HERE, "deletion_check.json")) as f:
         task = json.load(f)
     workspace = task["workspace"]
     before = original(workspace, HERE)

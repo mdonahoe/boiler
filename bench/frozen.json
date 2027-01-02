@@ -1,0 +1,6 @@
+{
+  "sha256": "b292213411f3d87a73847e4d1d06ccba524c123afb93d095354f8bcff175aa5a",
+  "source": "58a6af6697992700c3924d4a9e6ab28d6c6feffd",
+  "build": "make frozen-boil",
+  "go": "go1.27.5"
+}

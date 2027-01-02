@@ -3,9 +3,9 @@
 Check that the features to keep still work: build the program, run it on every case in
 cases/, and compare what it does with what the original did.
 
-    check.py            build in the current directory and run every case
-    check.py --clean    the same in a clean copy of the files that git tracks, as scoring does
-    check.py --stop     stop at the first case that fails, and print less (for scripts)
+    feature_check.py            build in the current directory and run every case three times
+    feature_check.py --clean    the same in a clean copy of the files that git tracks, as scoring does
+    feature_check.py --stop     run each case once, stop at the first that fails, and print less (for scripts)
 
 Each directory in cases/ has the input of one case, and expected/ has the original's
 [exit status, output, messages]. tasks/NAME/cases.py describes a project:
@@ -13,7 +13,7 @@ Each directory in cases/ has the input of one case, and expected/ has the origin
     PROGRAM, BUILD      the program's path and the command that builds it
     MESSAGES            how to compare standard error: "exact", "any" (was there any) or "ignore"
     COPY                whether to run each case in a copy, as the program may change its files
-    cases(kind)         yields (name, data). kind is "check", or "held" for the hidden cases
+    cases(kind)         yields (name, data). kind is "check", or "held" if there are hidden cases
     write(path, data)   puts the input in the empty directory path
     command(program, path)    returns (arguments, working directory[, file to use as input])
 """
@@ -24,12 +24,14 @@ import os
 import re
 import resource
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKERS = 4
+REPEATS = 3  # a broken program may fail only sometimes, such as one that reads memory it never set
 LARGEST_OUTPUT = 100_000_000
 MEMORY = 4 << 30
 
@@ -58,10 +60,17 @@ def run(cases, program, path, timeout=10):
         env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": where if cases.COPY else "/nonexistent", "GIT_CONFIG_NOSYSTEM": "1"}
         with open(os.path.join(tmp, "out"), "w+b") as out, open(os.path.join(tmp, "err"), "w+b") as err, \
                 open(given[0] if given else os.devnull, "rb") as stdin:
+            process = subprocess.Popen(arguments, cwd=where, env=env, stdin=stdin, stdout=out, stderr=err, start_new_session=True)
             try:
-                status = subprocess.run(arguments, cwd=where, env=env, stdin=stdin, stdout=out, stderr=err, timeout=timeout).returncode
+                status = process.wait(timeout)
             except subprocess.TimeoutExpired:
                 return ["timed out", "", ""]
+            finally:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)  # with whatever it started
+                except ProcessLookupError:
+                    pass
+                process.wait()
             out.seek(0)
             err.seek(0)
             messages = err.read().decode("latin-1")
@@ -80,8 +89,8 @@ def prepare(cases, kind, program, directory):
         path = os.path.join(directory, "cases", label)
         os.makedirs(path)
         cases.write(path, data)
-        results = [run(cases, program, path) for _ in range(2)]
-        if results[0] != results[1] or results[0][0] == "timed out":  # not a fair test
+        results = [run(cases, program, path) for _ in range(5)]
+        if any(r != results[0] for r in results) or results[0][0] == "timed out":  # not a fair test
             shutil.rmtree(path)
             return label
         with open(os.path.join(directory, "expected", label + ".json"), "w") as f:
@@ -92,7 +101,7 @@ def prepare(cases, kind, program, directory):
 
 
 def compare(cases, program, directory, stop=False):
-    """Run every case. Returns (number of cases, [(name, expected, found)] for those that differ)."""
+    """Run every case, REPEATS times unless it should stop early. Returns (number of cases, [(name, expected, found)] for those that differ)."""
     names = sorted(os.listdir(os.path.join(directory, "cases")))
     failures = []
 
@@ -102,9 +111,11 @@ def compare(cases, program, directory, stop=False):
         with open(os.path.join(directory, "expected", name + ".json")) as f:
             expected = json.load(f)
         # Ordinary cases take well under a second, and broken programs often loop.
-        found = run(cases, program, os.path.join(directory, "cases", name), timeout=3 if stop else 10)
-        if found != expected:
-            failures.append((name, expected, found))
+        for _ in range(1 if stop else REPEATS):
+            found = run(cases, program, os.path.join(directory, "cases", name), timeout=3 if stop else 10)
+            if found != expected:
+                failures.append((name, expected, found))
+                break
 
     with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
         list(pool.map(one, names))
@@ -129,7 +140,7 @@ def main(args):
     with tempfile.TemporaryDirectory(prefix="clean_") as clean:
         directory = os.getcwd()
         if "--clean" in args:
-            from valid import export
+            from deletion_check import export
             export(directory, clean)
             directory = clean
         errors = build(cases, directory)
