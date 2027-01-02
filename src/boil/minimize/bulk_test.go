@@ -309,3 +309,68 @@ func TestMakefileRulesThatNoTargetNeeds(t *testing.T) {
 		t.Errorf("a is needed:\n%s", text)
 	}
 }
+
+// Conditions that always come out the same aren't needed, even if what they
+// set is used elsewhere.
+func TestMakefileConditionsThatAreSettled(t *testing.T) {
+	needs(t, "gcc", "make")
+	project(t, map[string]string{
+		"Makefile": "KIND = odd\nifeq ($(KIND),odd)\nFLAGS = -DRIGHT=1\nelse ifeq ($(KIND),even)\nFLAGS = -DWRONG\nelse\nFLAGS = -DOTHER\nendif\n" +
+			"ifdef AGAIN\nifeq ($(KIND),odd)\nFLAGS += -DTWICE\nendif\nendif\n" +
+			"ifeq ($(KIND),none)\njson: main.c\n\tcat dir/*.json > $@\nendif\n# */\n" +
+			"a: main.c\nifdef LOUD\n\techo loud\nendif\n\tgcc $(FLAGS) -o $@ $<\n\t$(if $(AGAIN),,$(MAKE) AGAIN=1 b)\nb: main.c\n\tgcc $(FLAGS) -o $@ $<\n",
+		"main.c": "#ifndef RIGHT\n#error wrong flags\n#endif\n#ifdef TWICE\nint main(void)\n{\n\treturn 2;\n}\n#else\nint main(void)\n{\n\treturn RIGHT;\n}\n#endif\n",
+	})
+	if err := Run(Options{Command: []string{"sh", "-c", "make -s a; ./a; test $? = 1 && ./b; test $? = 2"}, Level: LevelFunctions, Limit: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	text := left("Makefile")
+	for _, gone := range []string{"WRONG", "OTHER", "json", "ifeq"} {
+		if strings.Contains(text, gone) {
+			t.Errorf("%s isn't needed:\n%s", gone, text)
+		}
+	}
+	for _, needed := range []string{"ifdef AGAIN", "RIGHT", "TWICE"} {
+		if !strings.Contains(text, needed) {
+			t.Errorf("%s is needed:\n%s", needed, text)
+		}
+	}
+}
+
+func TestHeaderGuardsStay(t *testing.T) {
+	needs(t, "gcc", "make")
+	project(t, map[string]string{
+		"Makefile": "a: a.c a.h\n\tgcc -o a a.c\n",
+		"a.h":      "#ifndef A_H\n#define A_H\nint puts(const char *);\nint unused(void);\n#ifdef OTHER\nint other;\n#endif\n#endif\n",
+		"a.c":      "#include \"a.h\"\nint main(void)\n{\n\tputs(\"a\");\n\treturn 0;\n}\n",
+	})
+	if err := Run(Options{Command: []string{"sh", "-c", "make -s a CFLAGS=-Werror && ./a | grep -q a && grep -q 'int puts' a.h"}, Level: LevelBlocks, Limit: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if text := left("a.h"); !strings.Contains(text, "#define A_H") || strings.Contains(text, "unused") {
+		t.Errorf("the guard should stay:\n%s", text)
+	}
+}
+
+func TestFilesWithoutFunctions(t *testing.T) {
+	needs(t, "gcc", "make")
+	project(t, map[string]string{
+		"Makefile": "OBJS = a.o\nOBJS += b.o\nOBJS += c.o\na: $(OBJS)\n\tgcc -o a $(OBJS)\n%.o: %.c\n\tgcc -c -o $@ $<\n",
+		"all.h":    "#ifndef QUIET\n#define NOISE 1\n#endif\n",
+		"a.c":      "#define QUIET\n#include \"all.h\"\nextern int c;\nint main(void)\n{\n\treturn c;\n}\n",
+		"b.c":      "#define QUIET\n#include \"all.h\"\nenum b { B };\nint b = B;\n",
+		"c.c":      "#include \"all.h\"\nint c = 0;\n",
+	})
+	t.Setenv("BOIL_VERBOSE", "1")
+	output := capture(t, func() {
+		if err := Run(Options{Command: []string{"sh", "-c", "make -s a && ./a"}, Level: LevelFunctions, Limit: time.Minute}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(output, "found 2 macros without a value") || strings.Contains(left("a.c"), "QUIET") {
+		t.Errorf("QUIET changes nothing:\n%s%s", left("a.c"), output)
+	}
+	if left("b.c") != "" || strings.Contains(left("Makefile"), "b.o") || left("c.c") == "" {
+		t.Errorf("only b.c isn't needed:\n%s%s", left("Makefile"), output)
+	}
+}
