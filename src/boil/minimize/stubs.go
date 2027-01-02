@@ -106,7 +106,7 @@ func (m *minimizer) dropStubs(workers []*worker, seen sight, functions []span) {
 	}
 	total := len(names)
 	narrow(m, workers, halves(names), with, func([]string) {}, func(names []string, _ string) [][]string {
-		if len(names)*50 < total || len(names) < 2 {
+		if len(names)*12 < total || len(names) < 2 {
 			return nil
 		}
 		return halves(names)

@@ -118,10 +118,17 @@ func (b *blamer) blame(output string) (guilty map[int]bool, unexplained int) {
 		}
 		return len(list) > 0
 	}
+	vague := map[string]int{}
 	for _, c := range complaints(output) {
-		c = b.original(c)
 		// Names come first, as they are exact.
 		names := quotedNames(c.text)
+		if len(names) == 0 && c.path != "" {
+			// One missing line can set off an error on each line after it.
+			if vague[c.path]++; vague[c.path] > 2 {
+				continue
+			}
+		}
+		c = b.original(c)
 		found := b.inFunction(c, names)
 		if !found.exact {
 			for name := range names {

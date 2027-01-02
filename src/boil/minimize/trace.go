@@ -358,7 +358,7 @@ func (m *minimizer) uncompiled(seen sight) (branches, wrappers []span) {
 	return branches, wrappers
 }
 
-var ifndefRe = regexp.MustCompile(`^#\s*ifndef\s+(\w+)`)
+var ifndefRe = regexp.MustCompile(`^#\s*(?:ifndef\s+|if\s*!\s*defined\s*\(?\s*)(\w+)`)
 
 // findGuard returns the line of the #ifndef and the line with the #define that keeps a header from being read
 // twice, which is -1 if there is none.

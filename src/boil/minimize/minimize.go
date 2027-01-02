@@ -104,6 +104,8 @@ type minimizer struct {
 	files       map[string]*file
 	paths       []string
 	deadline    time.Time
+	final       time.Time     // when the clean checks must be done too
+	cleanTime   time.Duration // how long the last clean check took
 	timeout     time.Duration
 	env         []string
 	expected    *string // required stdout, if any
@@ -119,14 +121,15 @@ type minimizer struct {
 	reverted  int
 	runErr    error
 	started   time.Time
-	leftovers []span            // not worth splitting up until the end of a pass
-	targets   []string          // what the command asked make for
-	postponed []span            // files to try deleting once there is less to build
-	missing   []string          // tracked files that are gone already
-	undone    []undone          // large deletions that only passed without the project's own flags
-	learned   map[string]bool   // names that looked unused but turned out to be needed
-	scratch   []string          // directories to remove if interrupted
-	used      map[string]string // how the compiler gets to see each file, if known
+	leftovers []span                  // not worth splitting up until the end of a pass
+	unseen    map[string]map[int]bool // lines that no compile gets to see
+	targets   []string                // what the command asked make for
+	postponed []span                  // files to try deleting once there is less to build
+	missing   []string                // tracked files that are gone already
+	undone    []undone                // large deletions that only passed without the project's own flags
+	learned   map[string]bool         // names that looked unused but turned out to be needed
+	scratch   []string                // directories to remove if interrupted
+	used      map[string]string       // how the compiler gets to see each file, if known
 }
 
 // Run minimizes the git repository containing the current directory, in place.
@@ -225,6 +228,7 @@ func Run(opts Options) error {
 	// Leave time at the end for a last clean check.
 	elapsed := time.Since(started)
 	m.timeout = 3*elapsed + 5*time.Second
+	m.final = m.deadline
 	m.deadline = m.deadline.Add(-min(max(2*elapsed, 15*time.Second), opts.Limit/4))
 	if m.expected != nil {
 		s.Expected = *m.expected
@@ -753,7 +757,9 @@ func (m *minimizer) cleanCheck(s *state) (bool, string) {
 	}
 	defer w.close()
 	w.exact = true
+	started := time.Now()
 	ok, output := w.run()
+	m.cleanTime = time.Since(started)
 	m.note("clean check: %v", ok)
 	if !ok && os.Getenv("BOIL_VERBOSE") != "" {
 		fmt.Printf("A clean build with the project's own flags failed:\n%s\n", tail(output, 1500))
@@ -923,7 +929,9 @@ func (m *minimizer) deadUnits(needed map[string]bool) []span {
 			for i := u.start; i < u.end; i++ {
 				if dead == nil || !dead[i] {
 					weight += f.weight[i]
-					n.words = append(n.words, f.namesAt(i)...)
+					if !m.unseen[path][i] {
+						n.words = append(n.words, f.namesAt(i)...)
+					}
 				}
 			}
 			if weight == 0 {
@@ -1083,8 +1091,10 @@ func (m *minimizer) tryOnce(w *worker, c candidate) (ok, raced bool, output stri
 		m.mu.Unlock()
 		return false, false, err.Error()
 	}
-	if w.fresh || slices.ContainsFunc(c.spans, func(sp span) bool { return sp.whole }) {
-		w.clean() // what was made from a deleted file must go too
+	// What was made from a deleted file must go too, and make doesn't notice when only
+	// a rule has changed.
+	if w.fresh || slices.ContainsFunc(c.spans, func(sp span) bool { return sp.whole || isMakefile(sp.path) }) {
+		w.clean()
 	}
 	w.patient = weight > 1000 || len(c.spans) > 50 || touchesBuild(c)
 	ok, output = w.run()
@@ -1117,7 +1127,7 @@ func (m *minimizer) confirm() {
 			break
 		}
 		why = output
-		if m.expired() {
+		if time.Now().Add(6 * m.cleanTime).After(m.final) {
 			// No time to find which one is at fault.
 			m.reverted += len(m.pending)
 			m.current, m.pending = m.confirmed, nil
@@ -1309,7 +1319,7 @@ func (m *minimizer) drain(workers []*worker, queue []candidate) {
 			}(w)
 		}
 		wg.Wait()
-		if time.Since(lastConfirm) > confirmEvery {
+		if time.Since(lastConfirm) > min(confirmEvery, max(20*time.Second, 15*m.cleanTime)) {
 			m.confirm()
 			lastConfirm = time.Now()
 		}
@@ -1553,6 +1563,9 @@ func (m *minimizer) withoutUses(all, kept []span) []span {
 			continue
 		}
 		for i := sp.start; i < sp.end; i++ {
+			if m.unseen[sp.path][i] {
+				continue
+			}
 			for _, word := range m.files[sp.path].wordsAt(i) {
 				for _, used := range definers[word] {
 					at := place{used.path, used.start}
@@ -1820,6 +1833,16 @@ func (m *minimizer) dropUnused(workers []*worker) {
 	blocks, functions := m.unexecuted(seen)
 	m.note("found %d branches that aren't compiled, %d #if lines that decide nothing, %d functions and %d blocks that never run",
 		len(branches), len(wrappers), len(functions), len(blocks))
+	// Code that isn't compiled doesn't need what it mentions.
+	m.unseen = map[string]map[int]bool{}
+	for _, sp := range branches {
+		if m.unseen[sp.path] == nil {
+			m.unseen[sp.path] = map[int]bool{}
+		}
+		for i := sp.start; i < sp.end; i++ {
+			m.unseen[sp.path][i] = true
+		}
+	}
 	// Empty functions rather than delete them: something may still mention them.
 	// What only they used then goes too.
 	var bodies []span
