@@ -374,3 +374,19 @@ func TestFilesWithoutFunctions(t *testing.T) {
 		t.Errorf("only b.c isn't needed:\n%s%s", left("Makefile"), output)
 	}
 }
+
+// Code that isn't compiled can't keep anything, even if it has to stay itself.
+func TestMentionsInCodeThatIsNotCompiled(t *testing.T) {
+	needs(t, "gcc", "gcov", "make")
+	project(t, map[string]string{
+		"Makefile": "a: a.o b.o\n\tgcc -o a a.o b.o\n%.o: %.c\n\tgcc -c -o $@ $<\n",
+		"b.c":      "int used(void)\n{\n\treturn 0;\n}\nint extra(void)\n{\n\treturn 1;\n}\n",
+		"a.c":      "int used(void);\n#ifdef EXTRA\nint extra(void);\n#endif\nint (*const list[])(void) = {\n\tused,\n#ifdef EXTRA\n\textra,\n#endif\n};\nint main(void)\n{\n\treturn list[0]();\n}\n",
+	})
+	if err := Run(Options{Command: []string{"sh", "-c", "grep -q '^.extra' a.c && make -s a && ./a"}, Level: LevelFunctions, Limit: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(left("b.c"), "extra") {
+		t.Errorf("extra isn't needed:\n%s%s", left("b.c"), left("a.c"))
+	}
+}
