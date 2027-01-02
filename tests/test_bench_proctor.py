@@ -79,7 +79,7 @@ class TestProctor(unittest.TestCase):
         def event(*blocks):
             return json.dumps({"type": "assistant", "message": {"content": list(blocks)}}) + "\n"
         path = self.write("t.jsonl", event(
-            {"type": "tool_use", "name": "Bash", "input": {"command": "cat > /x/tools/gc.py <<'E'\n1\nE\ncat > /x/check.py <<E\nE"}},
+            {"type": "tool_use", "name": "Bash", "input": {"command": "cat > /x/tools/gc.py <<'E'\n1\nE\ncat > /x/feature_check.py <<E\nE"}},
             {"type": "tool_use", "name": "Write", "input": {"file_path": "/x/tools/cov.py", "content": "2"}},
             {"type": "tool_use", "name": "Write", "input": {"file_path": "/x/workspace/main.c", "content": "3"}},
         ) + event({"type": "tool_use", "name": "SubagentHandback", "input": {"message": "All done."}}))

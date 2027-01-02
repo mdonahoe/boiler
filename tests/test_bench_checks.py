@@ -19,9 +19,9 @@ class TestChecks(unittest.TestCase):
         self.workspace, self.tools = os.path.join(self.dir, "workspace"), os.path.join(self.dir, "tools")
         os.makedirs(self.workspace)
         os.makedirs(self.tools)
-        for path in ("bench/valid.py", "bench/size.py", "bench/time_left.py", "tests/subset_rule.py"):
+        for path in ("bench/deletion_check.py", "bench/size.py", "bench/time_left.py", "tests/subset_rule.py"):
             shutil.copy(os.path.join(ROOT, path), self.tools)
-        with open(os.path.join(self.tools, "valid.json"), "w") as f:
+        with open(os.path.join(self.tools, "deletion_check.json"), "w") as f:
             json.dump({"workspace": self.workspace, "vendored": []}, f)
         self.write("a.py", "import os, sys\n# a comment\nprint(1)\nprint(2)\n")
         self.write("b.py", "x = 1\n")
@@ -47,11 +47,11 @@ class TestChecks(unittest.TestCase):
         os.remove(os.path.join(self.workspace, "b.py"))
         os.remove(os.path.join(self.workspace, "test.sh"))
         self.write("build-output.txt", "not tracked\n")
-        self.assertEqual(self.run_tool("valid.py"), (0, "valid: 2 lines in 1 files\nThe clock hasn't started\n"))
+        self.assertEqual(self.run_tool("deletion_check.py"), (0, "valid: 2 lines in 1 files\nThe clock hasn't started\n"))
 
     def test_new_text_is_not_valid(self):
         self.write("a.py", "print(3)\n")
-        code, output = self.run_tool("valid.py")
+        code, output = self.run_tool("deletion_check.py")
         self.assertEqual(code, 1)
         self.assertIn("a.py: line 1", output)
 
@@ -66,25 +66,51 @@ class TestChecks(unittest.TestCase):
     def test_functional_check(self):
         with open(os.path.join(self.tools, "cases.py"), "w") as f:
             f.write(CASES)
-        shutil.copy(os.path.join(ROOT, "bench", "check.py"), self.tools)
+        shutil.copy(os.path.join(ROOT, "bench", "feature_check.py"), self.tools)
         sys.path.insert(0, self.tools)
         self.addCleanup(sys.path.remove, self.tools)
         import cases
-        import check
+        import feature_check as check
         self.write("prog", "#!/bin/sh\nread x\n[ $x = loop ] && sleep 60\necho got $x\n[ $x != 2 ]\n")
         os.chmod(os.path.join(self.workspace, "prog"), 0o755)
         self.git("add", "prog")
         check.prepare(cases, "check", os.path.join(self.workspace, "prog"), self.tools)
-        self.assertEqual(self.run_tool("check.py"), (0, "3 of 3 cases pass\nThe clock hasn't started\n"))
-        self.assertEqual(self.run_tool("check.py", "--stop"), (0, ""))
+        self.assertEqual(self.run_tool("feature_check.py"), (0, "3 of 3 cases pass\nThe clock hasn't started\n"))
+        self.assertEqual(self.run_tool("feature_check.py", "--stop"), (0, ""))
 
         self.write("prog", "#!/bin/sh\nread x\necho got $x\n")
-        code, output = self.run_tool("check.py", "--clean")
+        code, output = self.run_tool("feature_check.py", "--clean")
         self.assertEqual(code, 1)
         self.assertIn("FAIL cases/001-two: exit status 0, not 1", output)
         self.assertIn("2 of 3 cases pass", output)
         os.remove(os.path.join(self.workspace, "prog"))
-        self.assertIn("The build failed", self.run_tool("check.py")[1])
+        self.assertIn("The build failed", self.run_tool("feature_check.py")[1])
+
+    def prepare_program(self, text):
+        """Install the feature check for a program, which passes as it is now."""
+        with open(os.path.join(self.tools, "cases.py"), "w") as f:
+            f.write(CASES)
+        shutil.copy(os.path.join(ROOT, "bench", "feature_check.py"), self.tools)
+        self.write("prog", text)
+        os.chmod(os.path.join(self.workspace, "prog"), 0o755)
+        self.git("add", "prog")
+        code = "import cases, feature_check, sys; feature_check.prepare(cases, 'check', sys.argv[1], sys.argv[2])"
+        subprocess.run([sys.executable, "-c", code, os.path.join(self.workspace, "prog"), self.tools], cwd=self.tools, check=True)
+
+    def test_a_program_that_fails_only_sometimes(self):
+        self.prepare_program("#!/bin/sh\nread x\necho got $x\n")
+        # It fails the third time it sees each input.
+        count = os.path.join(self.dir, "count")
+        self.write("prog", f"#!/bin/sh\nread x\necho >> {count}$x\n[ $(wc -l < {count}$x) = 3 ] && exit 9\necho got $x\n")
+        code, output = self.run_tool("feature_check.py")
+        self.assertEqual(code, 1)
+        self.assertIn("0 of 3 cases pass", output)
+
+    def test_nothing_is_left_running(self):
+        self.prepare_program("#!/bin/sh\nread x\necho got $x\n")
+        self.write("prog", "#!/bin/sh\nread x\nsleep 61.25 &\nsleep 61.25\n")
+        self.assertEqual(self.run_tool("feature_check.py", "--stop")[0], 1)
+        self.assertNotIn("sleep 61.25", subprocess.check_output(["ps", "-eo", "args"], text=True))
 
 
 CASES = '''
