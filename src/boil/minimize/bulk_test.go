@@ -390,3 +390,28 @@ func TestMentionsInCodeThatIsNotCompiled(t *testing.T) {
 		t.Errorf("extra isn't needed:\n%s%s", left("b.c"), left("a.c"))
 	}
 }
+
+// Without one of these lines the program fails half of the time, as one that
+// reads memory it never set can. One lucky run must not be enough.
+func TestFailsOnlySometimes(t *testing.T) {
+	needs(t, "gcc", "make")
+	text := "#include <stdio.h>\nint unused(void)\n{\n\treturn 3;\n}\nint main(int argc, char **argv)\n{\n"
+	tests := ""
+	for i := 0; i < 8; i++ {
+		text += fmt.Sprintf("\tint safe%d = 0;\n\tsafe%d = 1;\n", i, i)
+		tests += fmt.Sprintf("\tputs(safe%d || argv[1][0] == '1' ? \"yes\" : \"no\");\n", i)
+	}
+	project(t, map[string]string{"a.c": text + tests + "\treturn 0;\n}\n", "Makefile": "a: a.c\n\tgcc -o a a.c\n"})
+	if err := Run(Options{Command: []string{"sh", "-c", "make -s a && test $(./a $(($(date +1%N) / 1000 % 2)) | grep -c yes) = 8"}, Level: LevelLines, Limit: 40 * time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	result := left("a.c")
+	for i := 0; i < 8; i++ {
+		if !strings.Contains(result, fmt.Sprintf("\tsafe%d = 1;", i)) {
+			t.Errorf("safe%d isn't set any more:\n%s", i, result)
+		}
+	}
+	if strings.Contains(result, "unused") {
+		t.Errorf("the unused function stayed:\n%s", result)
+	}
+}
