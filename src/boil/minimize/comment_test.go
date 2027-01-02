@@ -44,3 +44,25 @@ func TestMacroLinesAreNotConditionals(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+func TestSegmentStatements(t *testing.T) {
+	// A macro can stand alone, without a semicolon.
+	code := "EXTENSION_INIT\n#include <string.h>\n#define SIZE 3\ntypedef struct a b;\n"
+	if got := names(t, code); len(got) != 2 || got[0][0] != "SIZE" || got[1][0] != "b" {
+		t.Errorf("got %v", got)
+	}
+	// A statement over several lines has no parts that could go on their own.
+	code = "int f(int a)\n{\n  check( a==1\n      || a==2\n      || a==3\n  );\n  return a;\n}\n"
+	body := segment("x.c", strings.SplitAfter(code, "\n"))[0].children
+	if len(body) != 2 || len(body[0].children) != 0 {
+		t.Errorf("want two statements with no parts, got %d: %+v", len(body), body)
+	}
+	// Nor has the condition of an else if.
+	code = "int f(int a)\n{\n  if( a ){\n    b();\n    c();\n  }else if( a==1\n      && a==2\n  ){\n    d();\n  }\n  return a;\n}\n"
+	lines := strings.SplitAfter(code, "\n")
+	body = segment("x.c", lines)[0].children[0].children
+	last := body[len(body)-1]
+	if last.start != 5 || last.end != 9 || len(last.children) != 1 || last.children[0].start != 8 {
+		t.Errorf("want the else if as one part with one statement, got %+v", last)
+	}
+}

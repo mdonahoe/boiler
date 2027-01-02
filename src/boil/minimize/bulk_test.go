@@ -1,0 +1,165 @@
+package minimize
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func needs(t *testing.T, tools ...string) {
+	t.Helper()
+	for _, tool := range tools {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("needs " + tool)
+		}
+	}
+}
+
+func left(name string) string {
+	data, _ := os.ReadFile(name)
+	return string(data)
+}
+
+func trials(output string) int { return strings.Count(output, "trial of") }
+
+// Every file of a build can have its own errors. Learning from all of them at
+// once takes far fewer trials than one file at a time.
+func TestLearnsFromAllErrorsAtOnce(t *testing.T) {
+	needs(t, "gcc", "make")
+	files := map[string]string{}
+	objects, calls, declared := "", "", ""
+	for i := 0; i < 12; i++ {
+		// Nothing mentions help_I by its whole name, so it looks unused.
+		files[fmt.Sprintf("f%d.c", i)] = fmt.Sprintf("#define CALL(x) help_##x()\nstatic int help_%d(void)\n{\n\treturn %d;\n}\nint f%d(void)\n{\n\treturn CALL(%d);\n}\n", i, i, i, i)
+		objects += fmt.Sprintf(" f%d.o", i)
+		declared += fmt.Sprintf("int f%d(void);\n", i)
+		calls += fmt.Sprintf(" + f%d()", i)
+	}
+	files["main.c"] = declared + "int main(void)\n{\n\treturn 0" + calls + " != 66;\n}\n"
+	files["Makefile"] = "a: main.o" + objects + "\n\tgcc -o a main.o" + objects + "\n%.o: %.c\n\tgcc -c -o $@ $<\n"
+	project(t, files)
+	t.Setenv("BOIL_VERBOSE", "1")
+	output := capture(t, func() {
+		if err := Run(Options{Command: []string{"sh", "-c", "make -s a && ./a"}, Level: LevelDead, Limit: time.Minute}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if n := trials(output); n > 6 {
+		t.Errorf("took %d trials:\n%s", n, output)
+	}
+}
+
+// A checksum of every file reads them all, and a manifest lists them. Neither
+// means that they are needed.
+func TestFilesThatAreOnlyListed(t *testing.T) {
+	needs(t, "gcc", "make", "cksum")
+	files := map[string]string{
+		"a.c":      "#include \"sum.h\"\n#include <stdio.h>\nint main(void)\n{\n\tprintf(\"hi%d\\n\", SUM > 0);\n\treturn 0;\n}\n",
+		"sum.sh":   "cut -d' ' -f2 MANIFEST | while read f; do cksum <$f || exit 1; done | cksum | sed 's/ .*//; s/^/#define SUM /' >sum.h\n",
+		"Makefile": "a: a.c sum.h\n\tgcc -o a a.c\nsum.h: sum.sh MANIFEST\n\tsh -e sum.sh\n",
+	}
+	list := "F a.c\nF sum.sh\n"
+	for i := 0; i < 40; i++ {
+		name := fmt.Sprintf("t%d.tcl", i)
+		files[name] = fmt.Sprintf("puts %d\n", i)
+		list += "F " + name + "\n"
+	}
+	files["MANIFEST"] = list
+	project(t, files)
+	if err := Run(Options{Command: []string{"sh", "-c", "make -s a && ./a | grep hi1"}, Level: LevelDead, Limit: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := filepath.Glob("t*.tcl"); len(entries) > 0 || strings.Contains(left("MANIFEST"), ".tcl") {
+		t.Errorf("%d files left that are only in a list:\n%s", len(entries), left("MANIFEST"))
+	}
+	if left("sum.sh") == "" {
+		t.Error("the script that the build runs is gone")
+	}
+}
+
+// What is known about a file made by the build holds for what it was made from.
+func TestCodeCopiedIntoAnotherFile(t *testing.T) {
+	needs(t, "gcc", "gcov", "make")
+	project(t, map[string]string{
+		"Makefile": "a: a.c\n\tgcc -o a a.c\na.c: a.c.in part.c\n\tsed -e '/INSERT/r part.c' -e '/INSERT/d' a.c.in >a.c\n",
+		"a.c.in": "#include <stdio.h>\nINSERT\nint main(int argc, char **argv)\n{\n\tif (argc > 1) {\n\t\tputs(\"one\");\n\t\tputs(\"two\");\n\t\tputs(\"three\");\n\t}\n" +
+			"\tprintf(\"%d\\n\", used());\n\treturn 0;\n}\n",
+		"part.c": "static int used(void)\n{\n\treturn 3;\n}\nint unused(void)\n{\n\tint x = 4;\n\treturn x;\n}\n" +
+			"#ifdef NOTHING_SETS_THIS\nint never_compiled;\nint also_never;\nint again_never;\nint and_never;\nint or_never;\nint still_never;\nint just_never;\n#endif\nint last;\n",
+	})
+	commit := strings.TrimSpace(run(t, "git", "rev-parse", "HEAD"))
+	if err := Run(Options{Command: []string{"sh", "-c", "make -s a && ./a"}, Level: LevelBlocks, Limit: time.Minute, SameAs: commit}); err != nil {
+		t.Fatal(err)
+	}
+	all := left("a.c.in") + left("part.c")
+	for _, gone := range []string{"two", "unused", "also_never"} {
+		if strings.Contains(all, gone) {
+			t.Errorf("%s should be gone:\n%s", gone, all)
+		}
+	}
+	if !strings.Contains(all, "used(void)") {
+		t.Errorf("used should have stayed:\n%s", all)
+	}
+}
+
+// A #line gives the name of the original, often without its directory.
+func TestNameFromLineDirective(t *testing.T) {
+	needs(t, "gcc", "gcov", "make")
+	project(t, map[string]string{
+		"Makefile": "a: main.c parts/part.c\n\t(echo '#line 1 \"part.c\"'; grep -v '^//' parts/part.c; cat main.c) >all.c\n\tgcc -o a all.c\n",
+		"main.c":   "#line 1 \"main.c\"\nint main(void)\n{\n\treturn used() - 3;\n}\n",
+		"parts/part.c": "static int used(void)\n{\n\treturn 3;\n}\n" +
+			"#ifdef NOTHING_SETS_THIS\nint never_compiled;\nint also_never;\nint again_never;\nint and_never;\nint or_never;\nint still_never;\nint just_never;\n#endif\nint last;\n",
+	})
+	t.Setenv("BOIL_VERBOSE", "1")
+	output := capture(t, func() {
+		if err := Run(Options{Command: []string{"sh", "-c", "make -s a && ./a"}, Level: LevelBlocks, Limit: time.Minute}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if strings.Contains(output, "needs parts/part.c") || strings.Contains(left("parts/part.c"), "never") {
+		t.Errorf("the compiler names part.c:\n%s\n%s", left("parts/part.c"), output)
+	}
+}
+
+// A static function is only used from its own file, whatever others are called.
+func TestStaticNamesAreSeparate(t *testing.T) {
+	needs(t, "gcc", "make")
+	project(t, map[string]string{
+		"Makefile": "a: a.o b.o\n\tgcc -o a a.o b.o\n%.o: %.c\n\tgcc -c -o $@ $<\n",
+		"a.c":      "int b(void);\nstatic int help(void)\n{\n\treturn 1;\n}\nint main(void)\n{\n\treturn help() - b();\n}\n",
+		"b.c":      "#define WIDE 7\nstatic int help(void)\n{\n\treturn WIDE;\n}\nint b(void)\n{\n\treturn 1;\n}\n",
+	})
+	t.Setenv("BOIL_VERBOSE", "1")
+	output := capture(t, func() {
+		if err := Run(Options{Command: []string{"sh", "-c", "make -s a && ./a"}, Level: LevelDead, Limit: time.Minute}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if strings.Contains(left("b.c"), "help") || strings.Contains(left("b.c"), "WIDE") || !strings.Contains(left("a.c"), "help") {
+		t.Errorf("only b.c's help is unused:\n%s", left("b.c"))
+	}
+	if before, _, _ := strings.Cut(output, "aren't in the program"); !strings.Contains(before, "true") {
+		t.Errorf("the linker shouldn't be needed for this:\n%s", output)
+	}
+}
+
+func TestComplaints(t *testing.T) {
+	output := "a mixed log\n" + compileMark + "\n" +
+		"a.c:3:5: error: 'x' undeclared (first use in this function); did you mean 'y'?\n    3 |   x = 1;\n" +
+		"a.c:9:1: error: expected identifier before 'void'\n" +
+		"a.c:9:8: error: 'z' undeclared (first use in this function)\n" +
+		compileMark + "\nb.c:2:7: error: request for member 'm' in something not a structure or union\n" +
+		"b.c:4:7: error: request for member 'n' in something not a structure or union\n"
+	found := complaints(output)
+	if len(found) != 2 {
+		t.Fatalf("an error that follows from another says nothing: got %+v", found)
+	}
+	if c := found[0]; c.path != "a.c" || c.line != 3 || c.excerpt != "  x = 1;" || strings.Contains(c.text, "'y'") {
+		t.Errorf("got %+v", c)
+	}
+}

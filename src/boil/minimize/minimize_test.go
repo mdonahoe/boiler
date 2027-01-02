@@ -108,6 +108,7 @@ func project(t *testing.T, files map[string]string) {
 	t.Helper()
 	dir := t.TempDir()
 	for name, text := range files {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0755)
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0644); err != nil {
 			t.Fatal(err)
 		}
