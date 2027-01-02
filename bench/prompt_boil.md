@@ -18,6 +18,9 @@ don't need:
 - `boil --cut NAME,NAME,...` deletes functions, types, macros or files, the statements that
   use them, and whatever only they needed. It sets aside names that break the check, and
   says why. Name everything in one go: a hundred names are fine, on the list or not.
+- `boil --sweep` is for after your own edits: delete the code you don't want by hand, in as many
+  files as you like, then run it. In seconds it deletes whatever your edits left unused, and
+  runs the check. If your edit itself broke something, it still sweeps and shows the errors.
 - `boil --need NAME,...` stops it suggesting those names, and `boil --suggest` shows the
   list again at once.
 

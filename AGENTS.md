@@ -36,6 +36,11 @@ boil --soft make test
 - `boil --hard <command>` - Delete all files before starting
 - `boil --soft <command>` - Clear one random file before starting
 
+#### Minimizing C Code
+- `boil --minimize --level dead|blocks <command>` - Delete as much code as possible while the command keeps passing
+- `boil --cut NAME,...` - Delete these names, their uses, and what only they needed
+- `boil --sweep [<command>]` - After an edit by hand, delete whatever it left unused
+
 #### Managing Sessions
 - `boil --abort` - Abort current session and restore to pre-boil state
 - `boil --finish` - Remove boiling session but keep current state
