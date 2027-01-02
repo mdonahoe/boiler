@@ -1,0 +1,88 @@
+package minimize
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func sweepProject(t *testing.T) {
+	needs(t, "gcc", "make")
+	project(t, map[string]string{
+		"Makefile": "OBJS = a.o log.o keep.o\na: $(OBJS)\n\tgcc -o a $(OBJS)\n%.o: %.c\n\tgcc -c -o $@ $<\n",
+		"a.c":      "#include \"log.h\"\n#include \"keep.h\"\nint main(void)\n{\n\tlog_it(3);\n\treturn keep();\n}\n",
+		"log.h":    "#define LEVEL 2\nstruct entry {\n\tint level;\n};\nvoid log_it(int n);\n",
+		"log.c":    "#include <stdio.h>\n#include \"log.h\"\nstatic void show(struct entry *e)\n{\n\tprintf(\"%d\\n\", e->level);\n}\nvoid log_it(int n)\n{\n\tstruct entry e = { n + LEVEL };\n\tshow(&e);\n}\n",
+		"keep.h":   "int keep(void);\n",
+		"keep.c":   "#include \"keep.h\"\nint keep(void)\n{\n\treturn 0;\n}\n",
+	})
+	if err := Run(Options{Command: []string{"sh", "-c", "make -s a && ./a"}, Level: LevelDead, Limit: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSweepAfterAnEdit(t *testing.T) {
+	sweepProject(t)
+	os.WriteFile("a.c", []byte(strings.Replace(left("a.c"), "\tlog_it(3);\n", "", 1)), 0644)
+	if err := Sweep(Options{Limit: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if left("log.c") != "" || left("log.h") != "" || strings.Contains(left("Makefile"), "log.o") || strings.Contains(left("a.c"), "log.h") {
+		t.Errorf("nothing uses log any more:\n%s\n%s\n%s", left("log.c"), left("Makefile"), left("a.c"))
+	}
+	if left("keep.c") == "" || left("keep.h") == "" {
+		t.Error("keep is still used")
+	}
+}
+
+func TestSweepAfterDeletingAFile(t *testing.T) {
+	sweepProject(t)
+	os.WriteFile("a.c", []byte(strings.Replace(left("a.c"), "\tlog_it(3);\n", "", 1)), 0644)
+	os.Remove("log.c")
+	if err := Sweep(Options{Limit: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if left("log.h") != "" || strings.Contains(left("Makefile"), "log.o") {
+		t.Errorf("nothing uses log any more:\n%s", left("Makefile"))
+	}
+}
+
+// An edit is often not finished yet. Sweeping it helps all the same.
+func TestSweepAfterABrokenEdit(t *testing.T) {
+	sweepProject(t)
+	os.WriteFile("a.c", []byte(strings.Replace(left("a.c"), "log_it(3)", "int n = missing", 1)), 0644)
+	output := capture(t, func() {
+		if err := Sweep(Options{Limit: time.Minute}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if left("log.c") != "" || left("keep.c") == "" {
+		t.Error("only log is unused")
+	}
+	if !strings.Contains(output, "missing") || !strings.Contains(output, "failed before") {
+		t.Errorf("it should say what to fix:\n%s", output)
+	}
+}
+
+// What only looks unused has to stay, and doesn't keep the rest.
+func TestSweepBringsBackWhatIsNeeded(t *testing.T) {
+	needs(t, "gcc", "make")
+	project(t, map[string]string{
+		"Makefile": "a: a.o\n\tgcc -o a a.o\n%.o: %.c\n\tgcc -c -o $@ $<\n",
+		"a.c":      "#define CALL(x) help_##x()\nstatic int help_me(void)\n{\n\treturn 0;\n}\nstatic int other(void)\n{\n\treturn 1;\n}\nint main(void)\n{\n\tother();\n\treturn CALL(me);\n}\n",
+	})
+	if err := Run(Options{Command: []string{"sh", "-c", "make -s a && ./a"}, Level: LevelDead, Limit: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := loadSession()
+	s.Learned = nil
+	s.save()
+	os.WriteFile("a.c", []byte(strings.Replace(left("a.c"), "\tother();\n", "", 1)), 0644)
+	if err := Sweep(Options{Limit: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if text := left("a.c"); strings.Contains(text, "other") || !strings.Contains(text, "help_me") {
+		t.Errorf("only other is unused:\n%s", text)
+	}
+}

@@ -126,6 +126,46 @@ func TestNameFromLineDirective(t *testing.T) {
 	}
 }
 
+// A file can be compiled and come to nothing.
+func TestFileThatIsAllSwitchedOff(t *testing.T) {
+	needs(t, "gcc", "make")
+	extra := "#if defined(EXTRA)\n#include <stdio.h>\nstatic int count;\nint extra(void)\n{\n\tcount++;\n\treturn printf(\"%d\", count);\n}\n#endif\n"
+	project(t, map[string]string{
+		"Makefile": "a: a.o extra.o\n\tgcc -o a a.o extra.o\n%.o: %.c\n\tgcc -c -o $@ $<\n",
+		"a.c":      "#ifndef NO_MAIN\n#include <stdio.h>\nint main(void)\n{\n\treturn 0;\n}\n#endif\n",
+		"extra.c":  extra,
+	})
+	if err := Run(Options{Command: []string{"sh", "-c", "make -s a && ./a"}, Level: LevelBlocks, Limit: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if text := left("extra.c"); strings.Contains(text, "count") {
+		t.Errorf("none of this is compiled:\n%s", text)
+	}
+	if text := left("a.c"); strings.Contains(text, "NO_MAIN") {
+		t.Errorf("this #if decides nothing:\n%s", text)
+	}
+}
+
+// An #if in a header can matter to one file and not to the others.
+func TestHeaderThatOneFileSeesDifferently(t *testing.T) {
+	needs(t, "gcc", "make")
+	project(t, map[string]string{
+		"Makefile": "a: a.o b.o\n\tgcc -o a a.o b.o\n%.o: %.c\n\tgcc -c -o $@ $<\n",
+		"h.h":      "#include <stdlib.h>\nvoid *get(int n);\n#ifndef MAY_CALL_MALLOC\n#define malloc(n) call_get_instead\n#endif\n#ifndef NEVER_SET\n#define SIZE 8\n#endif\n",
+		"a.c":      "#include \"h.h\"\nint main(void)\n{\n\treturn get(SIZE) == NULL;\n}\n",
+		"b.c":      "#define MAY_CALL_MALLOC\n#include \"h.h\"\nvoid *get(int n)\n{\n\treturn malloc(n);\n}\n",
+	})
+	t.Setenv("BOIL_VERBOSE", "1")
+	output := capture(t, func() {
+		if err := Run(Options{Command: []string{"sh", "-c", "make -s a && ./a"}, Level: LevelFunctions, Limit: time.Minute}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(output, " 2 #if lines that decide nothing") {
+		t.Errorf("only NEVER_SET decides nothing:\n%s", output)
+	}
+}
+
 // A static function is only used from its own file, whatever others are called.
 func TestStaticNamesAreSeparate(t *testing.T) {
 	needs(t, "gcc", "make")
@@ -145,6 +185,26 @@ func TestStaticNamesAreSeparate(t *testing.T) {
 	}
 	if before, _, _ := strings.Cut(output, "aren't in the program"); !strings.Contains(before, "true") {
 		t.Errorf("the linker shouldn't be needed for this:\n%s", output)
+	}
+}
+
+// A header can test a macro that only one .c file defines.
+func TestMacroForAHeader(t *testing.T) {
+	needs(t, "gcc", "make")
+	project(t, map[string]string{
+		"Makefile": "a: a.o b.o\n\tgcc -o a a.o b.o\n%.o: %.c\n\tgcc -c -o $@ $<\n",
+		"h.h":      "#ifdef WANT_ALL\nint all(void);\n#endif\nint some(void);\n",
+		"a.c":      "\n#define WANT_ALL\n#define NOT_WANTED\n#include \"h.h\"\nint main(void)\n{\n\tint (*f)(void) = all;\n\treturn f() + some();\n}\n",
+		"b.c":      "#include \"h.h\"\nint all(void)\n{\n\treturn 0;\n}\nint some(void)\n{\n\treturn 0;\n}\n",
+	})
+	t.Setenv("BOIL_VERBOSE", "1")
+	output := capture(t, func() {
+		if err := Run(Options{Command: []string{"sh", "-c", "make -s a && ./a"}, Level: LevelDead, Limit: time.Minute}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if strings.Contains(output, "Removing") || strings.Contains(left("a.c"), "NOT_WANTED") {
+		t.Errorf("only NOT_WANTED is unused:\n%s", output)
 	}
 }
 

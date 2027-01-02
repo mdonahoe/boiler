@@ -57,6 +57,11 @@ func TestSegmentStatements(t *testing.T) {
 	if len(body) != 2 || len(body[0].children) != 0 {
 		t.Errorf("want two statements with no parts, got %d: %+v", len(body), body)
 	}
+	// Each branch of an #if may have a block that starts in the first column.
+	code = "int f(void)\n{\n#ifndef A\n{\n\tint b;\n\tb = 1;\n}\nend:\n#else\n{\n\tint c;\n}\n#endif\n\treturn 0;\n}\nint g;\n"
+	if units := segment("x.c", strings.SplitAfter(code, "\n")); len(units) != 2 || units[0].end != 15 {
+		t.Errorf("want f and g, got %d: %+v", len(units), *units[0])
+	}
 	// Nor has the condition of an else if.
 	code = "int f(int a)\n{\n  if( a ){\n    b();\n    c();\n  }else if( a==1\n      && a==2\n  ){\n    d();\n  }\n  return a;\n}\n"
 	lines := strings.SplitAfter(code, "\n")
