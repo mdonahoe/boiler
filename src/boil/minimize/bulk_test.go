@@ -262,3 +262,50 @@ func TestFunctionsThatOnlyATableMentions(t *testing.T) {
 		t.Errorf("two never runs:\n%s", all)
 	}
 }
+
+func TestIncludesThatAreNotNeeded(t *testing.T) {
+	needs(t, "gcc", "gcov", "make")
+	project(t, map[string]string{
+		"Makefile": "a: a.o b.o\n\tgcc -o a a.o b.o\n%.o: %.c\n\tgcc -Werror=implicit-function-declaration -c -o $@ $<\n",
+		"all.h":    "#include <stdio.h>\n#include \"size.h\"\n",
+		"size.h":   "#define SIZE 3\n",
+		"b.h":      "int b(int n[SIZE]);\n",
+		"other.h":  "struct other {\n\tint x;\n};\n",
+		"b.c":      "#include \"all.h\"\n#include \"other.h\"\n#include \"b.h\"\nint b(int n[SIZE])\n{\n\treturn n[0];\n}\n",
+		"a.c":      "#include \"all.h\"\n#include \"size.h\"\n#include \"b.h\"\n#include \"other.h\"\nint main(void)\n{\n\tint n[SIZE] = { 0 };\n\tputs(\"a\");\n\treturn b(n);\n}\n",
+	})
+	t.Setenv("BOIL_VERBOSE", "1")
+	output := capture(t, func() {
+		if err := Run(Options{Command: []string{"sh", "-c", "make -s a && ./a"}, Level: LevelFunctions, Limit: time.Minute}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if text := left("a.c"); strings.Contains(text, "other.h") || strings.Contains(text, "size.h") || left("other.h") != "" {
+		t.Errorf("it doesn't need other.h or size.h:\n%s", text)
+	}
+	if !strings.Contains(output, "found 3 #include lines") || strings.Contains(output, "Removing #include lines failed") {
+		t.Errorf("it should have known which are needed:\n%s", output)
+	}
+}
+
+func TestMakefileRulesThatNoTargetNeeds(t *testing.T) {
+	needs(t, "gcc", "make")
+	project(t, map[string]string{
+		"Makefile": "CC = gcc\nDOCS = a.txt \\\n\tb.txt\nFLAGS =\nall: a docs\ninclude config.mak\nifdef OTHER\nEXTRA = x\nendif\nifeq ($(KIND),odd)\nFLAGS += -Dmain=other\nendif\n" +
+			"a: main.c\n\t$(CC) $(FLAGS) -o $@ $<\ndocs: $(DOCS)\n\techo docs\n.PHONY: docs install\ninstall: a\n\tcp a $(PREFIX)\n$(DOCS): %.txt: main.c\n\ttouch $@\n",
+		"config.mak": "PREFIX = /usr\nKIND = even\n",
+		"main.c":     "int main(void)\n{\n\treturn 0;\n}\n",
+	})
+	if err := Run(Options{Command: []string{"sh", "-c", "make -s a && ./a"}, Level: LevelFunctions, Limit: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	text := left("Makefile") + left("config.mak")
+	for _, gone := range []string{"PREFIX", "install:", "EXTRA", "odd"} {
+		if strings.Contains(text, gone) {
+			t.Errorf("%s isn't needed:\n%s", gone, text)
+		}
+	}
+	if !strings.Contains(text, "a: main.c") {
+		t.Errorf("a is needed:\n%s", text)
+	}
+}
