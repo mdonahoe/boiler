@@ -5,7 +5,7 @@ Measure boil alone, without a subject: run it in the same way on a fresh copy of
     gate.py BOIL OUT PROJECT...     [--minutes 8] [--runs 1]
 
 It runs the dead level for at most 2 minutes, then the blocks level again and again until the time is up
-or nothing more goes, and scores the result. OUT gets a log for each run, and results.jsonl.
+or nothing more goes, and scores the result. OUT gets a log and a git bundle of the result for each run, and results.jsonl.
 Nothing else may run meanwhile.
 """
 
@@ -50,9 +50,11 @@ def measure(boil, project, minutes, log):
             level = "blocks"
         used = time.time() - started
         subprocess.run("git add -A && git commit -qm boil", shell=True, cwd=workspace, check=True)
+        subprocess.run(["git", "bundle", "create", "-q", os.path.abspath(log.name)[:-4] + ".bundle", "HEAD"], cwd=workspace, check=True)
         score = json.loads(subprocess.run(BENCH + ["score", project, place], check=True, stdout=subprocess.PIPE).stdout)
         return {"project": project, "lines": score["size"]["lines"], "files": score["size"]["files"],
                 "valid": not score["violations"] and score["check"]["passed"] == score["check"]["total"],
+                "violations": score["violations"][:5], "check": score["check"],
                 "seconds": round(used), "steps": steps}
 
 
