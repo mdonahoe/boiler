@@ -140,8 +140,12 @@ func Sweep(opts Options) error {
 	return s.save()
 }
 
-// causedBy leaves out the names that the linker misses but that spans don't define:
-// it only gets to those once the code compiles.
+// Errors that are about something that is there, or that the linker finds.
+var notMissingRe = regexp.MustCompile(`undefined reference|conflicting types|too (?:many|few) arguments`)
+
+// causedBy leaves out errors that were there before, but that the build didn't get
+// to: what the linker misses but spans don't define, and calls or declarations
+// that don't match.
 func (m *minimizer) causedBy(spans []span, errors []string) (ours []string) {
 	defined := map[string]bool{}
 	for _, sp := range spans {
@@ -150,7 +154,7 @@ func (m *minimizer) causedBy(spans []span, errors []string) (ours []string) {
 		}
 	}
 	for _, text := range errors {
-		other := strings.Contains(text, "undefined reference")
+		other := notMissingRe.MatchString(text)
 		for name := range quotedNames(text) {
 			other = other && !defined[name]
 		}

@@ -143,6 +143,9 @@ func (b *blamer) blame(output string) (guilty map[int]bool, unexplained int) {
 				}
 			}
 		}
+		if len(found.spans) == 0 && strings.Contains(c.text, " arguments to function ") {
+			continue // the function is there, so what is missing isn't near
+		}
 		if len(found.spans) == 0 {
 			found.spans = b.around(names)
 		}
