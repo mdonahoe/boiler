@@ -118,9 +118,12 @@ They can't be compared with the one above. Commit 07699d9 has the code for them.
 | `jq` | `jq .` | 66,108 | 452 | 350 |
 | `git` | `git log --oneline` | 1,214,645 | 107 | 60 |
 | `sqlite` | `sqlite3d FILE "SELECT * FROM t"` | 921,112 | 431 | 360 |
+| `micropython` | running a script in a small Python | 557,935 | 500 | none |
+| `redis` | `SET`, `GET` and `DEL` over a Unix socket | 474,573 | 255 | none |
 
-All of them have been used while changing boil, so they no longer show how it does on a
-project it has never seen.
+The first five have been used while changing boil, so they no longer show how it does on a
+project it has never seen. The last two are for round 2: agents that hadn't worked on boil wrote them
+after it was frozen, and nobody may try boil on them before the runs.
 
 ## Adding a task
 
@@ -128,6 +131,9 @@ Add `tasks/NAME.json` with the source directory (or `repository`, `tag` and `com
 are downloaded to `~/.cache/boil-bench` when first needed), vendored globs, and the features
 to keep. `prepare` is an optional script that edits the original first. `c_like` and
 `hash_like` list extra extensions whose comments the line count should skip.
+
+Run the check over and over on the untouched project before using a task: a case that fails once in
+a few hundred times, as with a random hash seed, would reject good commits.
 
 Add `tasks/NAME/cases.py`, as described in `feature_check.py`. The cases decide what "works" means,
 so cover each listed feature, with random cases as well as fixed ones. One pass over them should
