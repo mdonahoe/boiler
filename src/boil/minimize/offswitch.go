@@ -418,12 +418,11 @@ func (m *minimizer) sparingOffSwitches(spans []span) []span {
 
 // useOffSwitches turns on every off switch that doesn't change what the command
 // does.
-func (m *minimizer) useOffSwitches(workers []*worker) {
+func (m *minimizer) useOffSwitches(workers []*worker, found []offSwitch) {
 	if m.expired() || m.runErr != nil {
 		return
 	}
 	var fresh []offSwitch
-	found := m.offSwitches()
 	// Each switch can mean building almost everything again. When there is a lot of
 	// code, leave small ones until the rest is gone, and don't spend all the time here.
 	total, _ := m.size(m.current)
@@ -437,7 +436,8 @@ func (m *minimizer) useOffSwitches(workers []*worker) {
 		defer func() { m.deadline = deadline }()
 	}
 	for _, s := range found {
-		if m.switchTries[s.name] < 2 && s.lines >= smallest {
+		// Some of what it turns off may be gone by now.
+		if _, s.lines = m.apply(m.current, candidate{spans: s.spans}); m.switchTries[s.name] < 2 && s.lines >= smallest {
 			fresh = append(fresh, s)
 		}
 	}
@@ -445,6 +445,10 @@ func (m *minimizer) useOffSwitches(workers []*worker) {
 		return
 	}
 	m.note("found %d off switches", len(fresh))
+	for _, w := range workers {
+		w.keepGoing = true // so that one failure shows every switch at fault
+		defer func(w *worker) { w.keepGoing = false }(w)
+	}
 
 	used, refused := map[string]int{}, map[string]int{}
 	var failed []offSwitch
@@ -552,8 +556,10 @@ func narrow[T any](m *minimizer, workers []*worker, queue []T, spans func(T) can
 				continue
 			}
 			for _, set := range good {
-				if ok, _ := m.try(workers[0], spans(set)); ok {
+				if ok, output := m.try(workers[0], spans(set)); ok {
 					accept(set)
+				} else {
+					queue = append(queue, split(set, output)...) // not with the others
 				}
 			}
 		}
@@ -568,6 +574,9 @@ func (m *minimizer) check(w *worker, c candidate) (bool, string) {
 	m.mu.Unlock()
 	if err := w.sync(next); err != nil {
 		return false, err.Error()
+	}
+	if len(c.spans) > 0 && c.spans[0].whole {
+		w.clean() // what was made from a deleted file must go too
 	}
 	w.patient = weight > 1000 || len(c.spans) > 50 || touchesBuild(c)
 	ok, output := w.run()

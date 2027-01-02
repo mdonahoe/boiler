@@ -1,6 +1,7 @@
 package minimize
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // This file finds C code that the build or the command never uses, by watching
@@ -78,19 +80,23 @@ func traceCompile(dir, compiler string, flags []string, source string) {
 
 // observe runs the command in a clean copy with an extra setting for the
 // compiler stand-ins, then hands the copy's directory to collect.
-func (m *minimizer) observe(setting string, collect func(dir string)) bool {
+func (m *minimizer) observe(collect func(dir string), settings ...string) bool {
 	w, err := m.newWorker(m.current)
 	if err != nil {
 		return false
 	}
 	defer w.close()
-	w.extraEnv = []string{setting}
+	w.extraEnv = settings
 	w.patient = true
 	if ok, output := w.runOutput(); !ok {
 		if !m.expired() {
 			what := map[string]string{traceEnv: "the preprocessor", coverEnv: "coverage", symbolsEnv: "the linker"}
-			name, _, _ := strings.Cut(setting, "=")
-			fmt.Printf("Warning: the build that asks %s what is unused failed, so that step was skipped:\n%s\n", what[name], summarize(output))
+			var asked []string
+			for _, setting := range settings {
+				name, _, _ := strings.Cut(setting, "=")
+				asked = append(asked, what[name])
+			}
+			fmt.Printf("Warning: the build that asks %s what is unused failed, so that step was skipped:\n%s\n", strings.Join(asked, " and "), summarize(output))
 		}
 		return false
 	}
@@ -116,22 +122,43 @@ func (m *minimizer) liveIn(s *state, path string) []int {
 	return index
 }
 
-// lineSets turns line numbers in the current text into original line indexes.
+// lineSets turns line numbers in the current text, or in a file made from it,
+// into original line indexes.
 func (m *minimizer) lineSets(dir string, seen map[string]map[int]bool) map[string]map[int]bool {
 	result := map[string]map[int]bool{}
+	add := func(path string, i int) {
+		if result[path] == nil {
+			result[path] = map[int]bool{}
+		}
+		result[path][i] = true
+	}
+	var from *origins
 	for full, numbers := range seen {
 		path, err := filepath.Rel(dir, full)
-		if err != nil || m.files[path] == nil || !isC(path) || m.files[path].keep {
+		if err != nil {
+			continue
+		}
+		f := m.files[path]
+		if f == nil {
+			if from == nil {
+				from = m.newOrigins(m.current)
+			}
+			for n, at := range from.of(full) {
+				if numbers[n+1] && at.path != "" && !m.files[at.path].keep {
+					add(at.path, at.line)
+				}
+			}
+			continue
+		}
+		if !f.holdsC() || f.keep {
 			continue
 		}
 		index := m.liveLines(path)
-		set := map[int]bool{}
 		for n := range numbers {
 			if n >= 1 && n <= len(index) {
-				set[index[n-1]] = true
+				add(path, index[n-1])
 			}
 		}
-		result[path] = set
 	}
 	return result
 }
@@ -147,36 +174,68 @@ func (f *file) directiveEnd(i int) int {
 
 var lineDirectiveRe = regexp.MustCompile(`^#\s*(?:line\b|\d)`)
 
-// uncompiled returns two sets of deletions: branches of #if that were never
-// compiled, and the #if lines around branches that always were.
-func (m *minimizer) uncompiled() (branches, wrappers []span) {
+// sight is what one watched run did with each line: whether it was compiled,
+// whether it could run, and whether it did.
+type sight struct {
+	compiled, known, ran map[string]map[int]bool
+}
+
+// watch builds and runs the command once to see what it uses.
+func (m *minimizer) watch(compiled, ran bool) (s sight) {
 	trace, err := os.MkdirTemp("", "boil_trace_")
 	if err != nil {
-		return nil, nil
+		return s
 	}
 	defer os.RemoveAll(trace)
+	collect := func(dir string) {
+		if compiled {
+			s.compiled = m.lineSets(dir, readTrace(trace))
+		}
+		if ran {
+			known, seen := readCoverage(dir)
+			s.known, s.ran = m.lineSets(dir, known), m.lineSets(dir, seen)
+		}
+	}
+	var settings []string
+	if compiled {
+		settings = append(settings, traceEnv+"="+trace)
+	}
+	if ran {
+		settings = append(settings, coverEnv+"=1")
+	}
+	if !m.observe(collect, settings...) && compiled && ran && !m.expired() {
+		// Either one may still work without the other.
+		return m.watch(true, false)
+	}
+	return s
+}
+
+// readTrace reads what traceCompile wrote.
+func readTrace(trace string) map[string]map[int]bool {
 	seen := map[string]map[int]bool{}
-	root := ""
-	m.observe(traceEnv+"="+trace, func(dir string) {
-		root = dir
-		entries, _ := os.ReadDir(trace)
-		for _, entry := range entries {
-			data, _ := os.ReadFile(filepath.Join(trace, entry.Name()))
-			var found map[string][]int
-			if json.Unmarshal(data, &found) != nil {
-				continue
+	entries, _ := os.ReadDir(trace)
+	for _, entry := range entries {
+		data, _ := os.ReadFile(filepath.Join(trace, entry.Name()))
+		var found map[string][]int
+		if json.Unmarshal(data, &found) != nil {
+			continue
+		}
+		for name, lines := range found {
+			if seen[name] == nil {
+				seen[name] = map[int]bool{}
 			}
-			for name, lines := range found {
-				if seen[name] == nil {
-					seen[name] = map[int]bool{}
-				}
-				for _, n := range lines {
-					seen[name][n] = true
-				}
+			for _, n := range lines {
+				seen[name][n] = true
 			}
 		}
-	})
-	for path, active := range m.lineSets(root, seen) {
+	}
+	return seen
+}
+
+// uncompiled returns two sets of deletions: branches of #if that were never
+// compiled, and the #if lines around branches that always were.
+func (m *minimizer) uncompiled(seen sight) (branches, wrappers []span) {
+	for path, active := range seen.compiled {
 		f := m.files[path]
 		dead := m.current.dead[path]
 		alive := func(i int) bool { return dead == nil || !dead[i] }
@@ -187,16 +246,22 @@ func (m *minimizer) uncompiled() (branches, wrappers []span) {
 		if generated || len(active) == 0 {
 			continue // #line makes the compiler report some other file's lines
 		}
+		// Some lines of a file that is copied into another can't be told apart.
+		sure := m.used == nil || m.used[path] == usedItself
 		for _, group := range conditionalGroups(f.infos) {
 			if !alive(group[0]) {
 				continue
 			}
 			var inner []span
-			live := 0
+			live, unclear := 0, false
 			for b := 0; b+1 < len(group); b++ {
 				used := false
 				for i := f.directiveEnd(group[b]); i < group[b+1]; i++ {
 					used = used || (active[i] && alive(i))
+				}
+				if !sure && !used && group[b+1]-group[b] < 8 {
+					unclear = true // it is too short to be found in the copy
+					continue
 				}
 				if used {
 					live++
@@ -210,11 +275,14 @@ func (m *minimizer) uncompiled() (branches, wrappers []span) {
 			}
 			last := group[len(group)-1]
 			if live == 0 {
+				if !sure {
+					continue
+				}
 				branches = append(branches, span{path: path, start: group[0], end: last + 1})
 				continue
 			}
 			branches = append(branches, inner...)
-			if live == 1 && !m.isGuard(f, group[0], last) {
+			if live == 1 && !unclear && !m.isGuard(f, group[0], last) {
 				for _, i := range group {
 					wrappers = append(wrappers, span{path: path, start: i, end: f.directiveEnd(i)})
 				}
@@ -306,6 +374,7 @@ func linkTraced(dir, cache, compiler string, args []string, plan compilePlan, ok
 // source file are listed under its base name.
 type symbolTable struct {
 	global, any map[string]bool
+	sources     map[string]bool // which files have names of their own here
 	private     map[string]map[string]bool
 }
 
@@ -326,6 +395,7 @@ func (t *symbolTable) read(listing string) {
 		name := fields[7]
 		if fields[3] == "FILE" {
 			source = filepath.Base(name)
+			t.sources[source] = true
 			continue
 		}
 		name, _, _ = strings.Cut(name, ".") // such as a static variable's "count.1"
@@ -343,7 +413,7 @@ func (t *symbolTable) read(listing string) {
 
 // has reports whether the definition of name in path was used.
 func (t *symbolTable) has(path, name string, infos []lineInfo) bool {
-	if len(t.private) == 0 || filepath.Ext(path) != ".c" {
+	if len(t.private) == 0 || filepath.Ext(path) != ".c" || !t.sources[filepath.Base(path)] {
 		return t.any[name] // a header's functions are listed under the files that use them
 	}
 	if t.private[filepath.Base(path)][name] {
@@ -367,10 +437,10 @@ func (m *minimizer) unlinked() []span {
 		return nil
 	}
 	defer os.RemoveAll(dir)
-	if !m.observe(symbolsEnv+"="+dir, func(string) {}) {
+	if !m.observe(func(string) {}, symbolsEnv+"="+dir) {
 		return nil
 	}
-	linked := symbolTable{global: map[string]bool{}, any: map[string]bool{}, private: map[string]map[string]bool{}}
+	linked := symbolTable{sources: map[string]bool{}, global: map[string]bool{}, any: map[string]bool{}, private: map[string]map[string]bool{}}
 	entries, _ := os.ReadDir(dir)
 	for _, entry := range entries {
 		data, _ := os.ReadFile(filepath.Join(dir, entry.Name()))
@@ -383,7 +453,10 @@ func (m *minimizer) unlinked() []span {
 	for _, path := range m.paths {
 		f := m.files[path]
 		// C++ names are encoded in the symbol table, so look at C only.
-		if ext := filepath.Ext(path); (ext != ".c" && ext != ".h") || f.keep || m.current.gone[path] {
+		if m.used != nil && m.used[path] == "" {
+			continue
+		}
+		if ext := extension(path); (ext != ".c" && ext != ".h") || f.keep || m.current.gone[path] {
 			continue
 		}
 		dead := m.current.dead[path]
@@ -405,24 +478,31 @@ func (m *minimizer) unlinked() []span {
 	return spans
 }
 
-// unexecuted returns the blocks and the whole functions that the command never
-// runs, according to gcc's coverage data.
-func (m *minimizer) unexecuted() (blocks, functions []span) {
-	ran, known := map[string]map[int]bool{}, map[string]map[int]bool{}
-	root := ""
-	m.observe(coverEnv+"=1", func(dir string) {
-		root = dir
-		filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-			if err != nil || filepath.Ext(path) != ".gcda" {
-				return nil
-			}
+// readCoverage finds the lines that gcc's coverage data knows, and those that ran.
+func readCoverage(dir string) (known, ran map[string]map[int]bool) {
+	known, ran = map[string]map[int]bool{}, map[string]map[int]bool{}
+	var files []string
+	filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && filepath.Ext(path) == ".gcda" {
+			files = append(files, path)
+		}
+		return nil
+	})
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	slots := make(chan bool, runtime.NumCPU())
+	for _, path := range files {
+		wg.Add(1)
+		slots <- true
+		go func(path string) {
+			defer func() { <-slots; wg.Done() }()
 			cmd := exec.Command("gcov", "--json-format", "--stdout", path)
 			cmd.Dir = filepath.Dir(path)
 			out, err := cmd.Output()
 			if err != nil {
-				return nil
+				return
 			}
-			decoder := json.NewDecoder(strings.NewReader(string(out)))
+			decoder := json.NewDecoder(bytes.NewReader(out))
 			for decoder.More() {
 				var report struct {
 					Cwd   string `json:"current_working_directory"`
@@ -435,8 +515,9 @@ func (m *minimizer) unexecuted() (blocks, functions []span) {
 					} `json:"files"`
 				}
 				if decoder.Decode(&report) != nil {
-					break
+					return
 				}
+				mu.Lock()
 				for _, f := range report.Files {
 					name := f.File
 					if !filepath.IsAbs(name) {
@@ -452,17 +533,23 @@ func (m *minimizer) unexecuted() (blocks, functions []span) {
 						}
 					}
 				}
+				mu.Unlock()
 			}
-			return nil
-		})
-	})
-	knownLines, ranLines := m.lineSets(root, known), m.lineSets(root, ran)
-	for path, lines := range knownLines {
+		}(path)
+	}
+	wg.Wait()
+	return known, ran
+}
+
+// unexecuted returns the blocks and the whole functions that the command never
+// runs, according to gcc's coverage data.
+func (m *minimizer) unexecuted(seen sight) (blocks, functions []span) {
+	for path, lines := range seen.known {
 		f := m.files[path]
 		status := func(from, to int) (known, run bool) {
 			for i := from; i < to; i++ {
 				known = known || lines[i]
-				run = run || ranLines[path][i]
+				run = run || seen.ran[path][i]
 			}
 			return known, run
 		}
@@ -471,6 +558,8 @@ func (m *minimizer) unexecuted() (blocks, functions []span) {
 			for n, u := range units {
 				isKnown, isRun := status(u.start, u.end)
 				switch {
+				case top && f.mixed && !isDefinition(f.infos[u.start:u.end]):
+					visit(u.children, false) // such as a grammar rule with its action
 				case !isRun && isKnown && top:
 					functions = append(functions, m.unitSpan(path, u))
 				case !isRun && isKnown:
@@ -495,7 +584,6 @@ func (m *minimizer) unexecuted() (blocks, functions []span) {
 		}
 		visit(f.units, true)
 	}
-	blocks = m.withoutNeededLabels(blocks)
 	return blocks, functions
 }
 

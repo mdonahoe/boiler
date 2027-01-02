@@ -25,8 +25,11 @@ var cExts = map[string]bool{
 	".c": true, ".h": true, ".cc": true, ".cpp": true, ".cxx": true, ".hpp": true, ".hh": true,
 }
 
-func usesBraces(path string) bool { return braceExts[filepath.Ext(path)] }
-func isC(path string) bool        { return cExts[filepath.Ext(path)] }
+func usesBraces(path string) bool { return braceExts[extension(path)] }
+func isC(path string) bool        { return cExts[extension(path)] }
+
+// extension looks past the end of a template's name, as in config.h.in.
+func extension(path string) string { return filepath.Ext(strings.TrimSuffix(path, ".in")) }
 
 var wordRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
 
@@ -151,14 +154,13 @@ func segmentBraces(lines []string, infos []lineInfo, from, to int, top bool) []*
 			u := &unit{start: start, end: end}
 			if end-first >= 3 {
 				// The body starts after the opening brace, which may be on its own line.
-				open := first
+				// Without one, this is a single statement over several lines.
 				for i := first; i < end-1; i++ {
 					if !infos[i].directive && strings.Contains(infos[i].code, "{") {
-						open = i
+						u.children = segmentBraces(lines, infos, i+1, end-1, false)
 						break
 					}
 				}
-				u.children = segmentBraces(lines, infos, open+1, end-1, false)
 			}
 			units = append(units, u)
 		}
@@ -167,7 +169,8 @@ func segmentBraces(lines []string, infos []lineInfo, from, to int, top bool) []*
 	for i := from; i < to; i++ {
 		info := infos[i]
 		if info.directive {
-			if top && first >= 0 && first == previous && loneCallRe.MatchString(infos[first].code) {
+			if top && first >= 0 && depth == 0 && (apartRe.MatchString(info.code) ||
+				(first == previous && loneCallRe.MatchString(infos[first].code))) {
 				flush(previous + 1) // a macro call with no semicolon after it
 			}
 			// A directive in the middle of a unit belongs to that unit.
@@ -189,7 +192,18 @@ func segmentBraces(lines []string, infos []lineInfo, from, to int, top bool) []*
 		if !top && depth+info.low < 0 {
 			// "} else {": the branch it opens runs to the next such line.
 			flush(i)
-			end := i + 1
+			// Its condition may go on for several lines, until the brace.
+			head := i
+			if open := info.net - info.low; open > 0 && !strings.Contains(info.code, "{") {
+				for n := i + 1; n < to && open > 0; n++ {
+					open += infos[n].net
+					if strings.HasSuffix(infos[n].code, "{") {
+						head = n
+						break
+					}
+				}
+			}
+			end := head + 1
 			d := 0
 			for end < to {
 				if d+infos[end].low < 0 {
@@ -198,7 +212,7 @@ func segmentBraces(lines []string, infos []lineInfo, from, to int, top bool) []*
 				d += infos[end].net
 				end++
 			}
-			units = append(units, &unit{start: i, end: end, children: segmentBraces(lines, infos, i+1, end, false)})
+			units = append(units, &unit{start: i, end: end, children: segmentBraces(lines, infos, head+1, end, false)})
 			start = end
 			i = end - 1
 			continue
@@ -233,6 +247,9 @@ func segmentBraces(lines []string, infos []lineInfo, from, to int, top bool) []*
 	flush(to)
 	return units
 }
+
+// These never come in the middle of a declaration.
+var apartRe = regexp.MustCompile(`^#\s*(?:include|define|undef)\b`)
 
 var externRe = regexp.MustCompile(`^extern\s*""\s*\{$`)
 
@@ -363,17 +380,23 @@ func definedNames(infos []lineInfo) []string {
 		}
 		return names
 	}
-	if bracket := strings.Index(decl, "["); bracket >= 0 {
-		decl = decl[:bracket]
-	}
+	decl = arrayRe.ReplaceAllString(decl, " ")
 	if strings.Contains(decl, ",") {
-		return nil // several declarators: leave it to the later, slower passes
+		// Several at once, which can only go together.
+		for _, part := range strings.Split(decl, ",") {
+			if words := wordRe.FindAllString(part, -1); len(words) > 0 {
+				names = append(names, words[len(words)-1])
+			}
+		}
+		return names
 	}
 	if words := wordRe.FindAllString(decl, -1); len(words) > 1 {
 		names = append(names, words[len(words)-1])
 	}
 	return names
 }
+
+var arrayRe = regexp.MustCompile(`\[[^\]]*\]`)
 
 func outsideBraces(code string) string {
 	var flat strings.Builder

@@ -26,9 +26,10 @@ type session struct {
 	SameAs  string
 	Needed  []string // names not to suggest again
 
-	Expected  string        // what the command printed at SameAs, when last run
-	CheckTime time.Duration // how long a clean check takes
-	Learned   []string      // names that look unused but are needed
+	Expected  string            // what the command printed at SameAs, when last run
+	CheckTime time.Duration     // how long a clean check takes
+	Learned   []string          // names that look unused but are needed
+	Used      map[string]string // how the compiler gets to see each file
 }
 
 func gitPath(name string) (root, path string, err error) {
@@ -102,7 +103,7 @@ func resume() (*minimizer, *session, error) {
 	for _, name := range s.Learned {
 		m.learned[name] = true
 	}
-	m.confirmed = m.current
+	m.confirmed, m.used = m.current, s.Used
 	return m, s, m.load()
 }
 
@@ -354,26 +355,16 @@ func (m *minimizer) saveOnSignal() func() {
 	return func() { signal.Stop(signals); close(signals) }
 }
 
-// blame works out which requested names the errors come from: those whose
-// deletion took away something that an error names, or that changed the function
-// an error is in.
+// blame works out which requested names the errors come from.
 func (m *minimizer) blame(w *worker, c candidate, output string) map[string]bool {
-	guilty := map[string]bool{}
-	accuse := func(sp span) {
-		for _, name := range sp.causes {
-			guilty[name] = true
+	accused := map[string]bool{}
+	guilty, _ := m.newBlamer(w.state, c.spans, m.definedWithin).in(w).blame(output)
+	for i := range guilty {
+		for _, name := range c.spans[i].causes {
+			accused[name] = true
 		}
 	}
-	names := quotedNames(output)
-	for _, sp := range c.spans {
-		if overlaps(m.definedWithin(sp), names) {
-			accuse(sp)
-		}
-	}
-	for i := range m.nearErrors(w.state, output, c.spans) {
-		accuse(c.spans[i])
-	}
-	return guilty
+	return accused
 }
 
 const differs = "the output differs from the original"

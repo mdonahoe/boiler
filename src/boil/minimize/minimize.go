@@ -46,6 +46,7 @@ type file struct {
 	units   []*unit
 	weight  []int // 1 for lines holding code, 0 for blank lines and comments
 	keep    bool
+	mixed   bool // not C itself, but with C in it, such as a grammar
 	mode    fs.FileMode
 	parents []string   // files that include or import this one
 	words   [][]string // the names on each line, filled in by wordsAt
@@ -86,6 +87,11 @@ type candidate struct {
 	priority int // how much code this may free up, if more than its own weight
 }
 
+type undone struct {
+	c      candidate
+	output string
+}
+
 func (c candidate) rank() int { return max(c.weight, c.priority) }
 
 type minimizer struct {
@@ -110,9 +116,11 @@ type minimizer struct {
 	reverted  int
 	runErr    error
 	started   time.Time
-	leftovers []span          // not worth splitting up until the end of a pass
-	learned   map[string]bool // names that looked unused but turned out to be needed
-	scratch   []string        // directories to remove if interrupted
+	leftovers []span            // not worth splitting up until the end of a pass
+	undone    []undone          // large deletions that only passed without the project's own flags
+	learned   map[string]bool   // names that looked unused but turned out to be needed
+	scratch   []string          // directories to remove if interrupted
+	used      map[string]string // how the compiler gets to see each file, if known
 }
 
 // Run minimizes the git repository containing the current directory, in place.
@@ -181,6 +189,12 @@ func Run(opts Options) error {
 	defer first.close()
 	first.markUnread()
 	first.exact = true
+	trace, err := os.MkdirTemp("", "boil_trace_")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(trace)
+	first.extraEnv = []string{traceEnv + "=" + trace}
 	ok, output := first.run()
 	if !ok && reused {
 		// The check may print something else since the original was last run.
@@ -192,6 +206,10 @@ func Run(opts Options) error {
 	}
 	m.note("first clean check done")
 	unread := first.unread()
+	if dir, err := filepath.EvalSymlinks(first.dir); err == nil {
+		m.notice(dir, readTrace(trace))
+	}
+	s.Used = m.used
 	first.close()
 	if !ok {
 		return fmt.Errorf("the command must pass before minimizing. It ran in a clean copy holding "+
@@ -345,7 +363,8 @@ func (m *minimizer) load() error {
 					f.lines, starts = splitWords(string(data))
 					remapUnits(f.units, starts)
 				}
-				f.infos = scanBraces(f.lines, isC(path) || embedsC(path, f.lines))
+				f.mixed = !isMakefile(path) && embedsC(path, f.lines)
+				f.infos = scanBraces(f.lines, isC(path) || f.mixed)
 				f.groups = conditionalGroups(f.infos)
 				f.tails = commentTails(f.infos)
 				f.weight = make([]int, len(f.lines))
@@ -505,12 +524,14 @@ func (m *minimizer) apply(s *state, c candidate) (*state, int) {
 // worker is a scratch copy of the repository. Build output is left in place
 // between trials so that builds are incremental.
 type worker struct {
-	m        *minimizer
-	dir      string
-	state    *state
-	exact    bool // compile with the project's own flags
-	patient  bool // allow for a build where much has to be compiled again
-	extraEnv []string
+	m       *minimizer
+	dir     string
+	state   *state
+	exact   bool // compile with the project's own flags
+	patient bool // allow for a build where much has to be compiled again
+	// keepGoing makes a build report the errors in every file, not just the first.
+	keepGoing bool
+	extraEnv  []string
 }
 
 func (m *minimizer) newWorker(s *state) (*worker, error) {
@@ -671,6 +692,9 @@ func (w *worker) runOutput() (bool, string) {
 	if w.exact {
 		cmd.Env = append(cmd.Env, exactEnv+"=1")
 	}
+	if w.keepGoing {
+		cmd.Env = append(cmd.Env, keepGoingEnv+"=-k")
+	}
 	var stdout bytes.Buffer
 	cmd.Stdout, cmd.Stderr = log, log
 	if w.m.opts.SameAs != "" {
@@ -822,16 +846,27 @@ func (m *minimizer) deadUnits(needed map[string]bool) []span {
 		words []string
 		live  bool
 	}
-	definers := map[string][]*node{}
+	global := map[string][]*node{}
+	private := map[string]map[string][]*node{} // by file
 	var nodes, queue []*node
-	var words func(names []string)
-	words = func(names []string) {
+	mark := func(found []*node) {
+		for _, n := range found {
+			if !n.live {
+				n.live = true
+				queue = append(queue, n)
+			}
+		}
+	}
+	words := func(path string, names []string) {
 		for _, name := range names {
-			for _, n := range definers[name] {
-				if !n.live {
-					n.live = true
-					queue = append(queue, n)
-				}
+			own := private[path][name]
+			mark(own)
+			hidden := false // whether a static function hides any other of that name
+			for _, n := range own {
+				hidden = hidden || m.isStatic(n.sp)
+			}
+			if !hidden {
+				mark(global[name])
 			}
 		}
 	}
@@ -842,7 +877,8 @@ func (m *minimizer) deadUnits(needed map[string]bool) []span {
 			continue
 		}
 		dead := s.dead[path]
-		if f.keep || !isC(path) {
+		// Nothing is known about code that the compiler doesn't see as it is, such as a template.
+		if f.keep || !isC(path) || (m.used != nil && m.used[path] == "") {
 			if isDoc(path) && !f.keep {
 				continue
 			}
@@ -853,6 +889,8 @@ func (m *minimizer) deadUnits(needed map[string]bool) []span {
 			}
 			continue
 		}
+		alone := m.used[path] == usedItself && len(f.parents) == 0 && filepath.Ext(path) == ".c"
+		private[path] = map[string][]*node{}
 		for _, u := range f.units {
 			weight := 0
 			n := &node{sp: m.unitSpan(path, u), names: u.names}
@@ -870,19 +908,29 @@ func (m *minimizer) deadUnits(needed map[string]bool) []span {
 				n.live = true
 				queue = append(queue, n)
 			}
+			own := alone && isPrivate(f.infos[u.start:u.end])
 			for _, name := range u.names {
-				definers[name] = append(definers[name], n)
+				if own {
+					private[path][name] = append(private[path][name], n)
+				} else {
+					global[name] = append(global[name], n)
+				}
 			}
 		}
 	}
 	for name := range needed {
 		roots = append(roots, name)
 	}
-	words(append(roots, "main"))
+	words("", append(roots, "main"))
+	for name := range needed {
+		for path := range private {
+			mark(private[path][name])
+		}
+	}
 	for len(queue) > 0 {
 		n := queue[len(queue)-1]
 		queue = queue[:len(queue)-1]
-		words(n.words)
+		words(n.sp.path, n.words)
 	}
 	var found []*node
 	for _, n := range nodes {
@@ -897,6 +945,17 @@ func (m *minimizer) deadUnits(needed map[string]bool) []span {
 		spans[i] = n.sp
 	}
 	return spans
+}
+
+// isPrivate reports whether a top-level C unit can only be used in its own file,
+// if nothing includes that.
+func isPrivate(infos []lineInfo) bool {
+	for _, info := range infos {
+		if info.code != "" {
+			return info.directive || strings.HasPrefix(info.code, "static") || strings.HasPrefix(info.code, "typedef")
+		}
+	}
+	return false
 }
 
 // unusedFiles finds files with no code left, and files that no live code or
@@ -993,13 +1052,16 @@ func (m *minimizer) try(w *worker, c candidate) (bool, string) {
 // confirm checks the accepted deletions with a clean build and the project's own
 // compiler flags, and undoes whatever only passed without those.
 func (m *minimizer) confirm() {
+	why := ""
 	for len(m.pending) > 0 {
-		if ok, _ := m.cleanCheck(m.current); ok {
+		ok, output := m.cleanCheck(m.current)
+		if ok {
 			m.mu.Lock()
 			m.confirmed, m.pending = m.current, nil
 			m.mu.Unlock()
 			break
 		}
+		why = output
 		if m.expired() {
 			// No time to find which one is at fault.
 			m.reverted += len(m.pending)
@@ -1017,10 +1079,10 @@ func (m *minimizer) confirm() {
 		}
 		for high-low > 1 {
 			mid := (low + high) / 2
-			if ok, _ := m.cleanCheck(upTo(mid)); ok {
+			if ok, output := m.cleanCheck(upTo(mid)); ok {
 				low = mid
 			} else {
-				high = mid
+				high, why = mid, output
 			}
 		}
 		good := upTo(low)
@@ -1029,6 +1091,9 @@ func (m *minimizer) confirm() {
 		m.mu.Unlock()
 		m.failed[m.pending[low].key()] = true
 		m.reverted++
+		if len(m.pending[low].spans) > 1 {
+			m.undone = append(m.undone, undone{m.pending[low], why})
+		}
 		m.pending = append([]candidate{}, m.pending[low+1:]...)
 		m.current = m.confirmed
 		for _, c := range m.pending {
@@ -1037,6 +1102,62 @@ func (m *minimizer) confirm() {
 		m.version++
 	}
 	m.writeBack()
+}
+
+// redo finds which part of an undone deletion was at fault, and does the rest. It
+// works like narrowDown, but each try is a clean build.
+func (m *minimizer) redo() {
+	type attempt struct {
+		spans []span
+		tried bool
+	}
+	list := m.undone
+	m.undone = nil
+	for _, u := range list {
+		_, total := m.apply(m.current, u.c)
+		queue := []attempt{{u.c.spans, true}}
+		output := u.output
+		for tries := 0; len(queue) > 0 && tries < 10 && !m.expired(); {
+			next := queue[0]
+			queue = queue[1:]
+			if !next.tried {
+				state, lines := m.apply(m.current, candidate{spans: next.spans})
+				if lines < max(50, total/50) {
+					m.leftovers = append(m.leftovers, next.spans...)
+					continue
+				}
+				tries++
+				var ok bool
+				ok, output = m.cleanCheck(state)
+				m.note("clean trial of %d lines in %d parts: %v", lines, len(next.spans), ok)
+				if ok {
+					m.keep(candidate{spans: next.spans})
+					m.mu.Lock()
+					m.confirmed, m.pending = m.current, nil
+					m.mu.Unlock()
+					m.writeBack()
+					continue
+				}
+			}
+			if len(next.spans) < 2 {
+				continue
+			}
+			state, _ := m.apply(m.current, candidate{spans: next.spans})
+			guilty, _ := m.newBlamer(state, next.spans, m.definedIn).blame(output)
+			var first, second []span
+			for i, sp := range next.spans {
+				if guilty[i] || (len(guilty) == 0 && i < len(next.spans)/2) {
+					second = append(second, sp)
+				} else {
+					first = append(first, sp)
+				}
+			}
+			if len(first) == 0 {
+				first, second = second[:len(second)/2], second[len(second)/2:]
+			}
+			queue = append([]attempt{{spans: first}}, append(queue, attempt{spans: second})...)
+		}
+	}
 }
 
 // writeBack puts the last confirmed state into the real working tree.
@@ -1149,24 +1270,34 @@ func (m *minimizer) minimize(unread []span) error {
 
 	m.note("made %d scratch copies", len(workers))
 	m.dropUnread(workers, unread)
+	m.dropUncompiledFiles(workers)
 	for pass := 1; !m.expired() && m.runErr == nil; pass++ {
 		before := m.accepted - m.reverted
 		m.learned = map[string]bool{}
 
 		// The cheapest large deletions come first, so that there is less to build.
 		m.dropDead(workers)
-		if m.opts.Level != LevelDead {
-			m.useOffSwitches(workers)
-			m.dropDead(workers)
-		}
-		if m.opts.Level == LevelDead || m.opts.Level == LevelSwitches {
+		switch m.opts.Level {
+		case LevelDead:
 			m.dropUnlinked(workers)
-		} else {
-			m.dropUnexecuted(workers)
+		case LevelSwitches:
+			m.useOffSwitches(workers, m.offSwitches())
+			m.dropDead(workers)
+			m.dropUnlinked(workers)
+		default:
+			// The next step settles every #if, so look for the switches first. Trying
+			// them is quicker once there is less to build.
+			switches := m.offSwitches()
+			m.dropUnused(workers)
+			m.useOffSwitches(workers, switches)
+			m.dropDead(workers)
 		}
 		m.dropFiles(workers)
 		m.confirm() // so that this much is safe
-		wrappers := m.dropUncompiled(workers)
+		var wrappers []span
+		if m.opts.Level == LevelDead || m.opts.Level == LevelSwitches {
+			wrappers = m.dropUncompiled(workers)
+		}
 		m.dropDead(workers)
 		if unused := m.unusedFiles(); len(unused) > 0 {
 			m.drain(workers, []candidate{{spans: unused}})
@@ -1258,31 +1389,6 @@ func overlaps(a, b map[string]bool) bool {
 	return false
 }
 
-// declares reports whether the first lines of a C unit mention one of names.
-// This catches declarations that definedNames misreads.
-func (m *minimizer) declares(sp span, names map[string]bool) bool {
-	f := m.files[sp.path]
-	if !isC(sp.path) || sp.whole {
-		return false
-	}
-	shown := 0
-	for i := sp.start; i < sp.end && shown < 3; i++ {
-		code, _, body := strings.Cut(f.infos[i].code, "{")
-		if code != "" {
-			shown++
-		}
-		for _, word := range wordRe.FindAllString(code, -1) {
-			if names[word] && !commonWords[word] {
-				return true
-			}
-		}
-		if body {
-			break
-		}
-	}
-	return false
-}
-
 var commonWords = map[string]bool{
 	"static": true, "extern": true, "inline": true, "const": true, "struct": true, "union": true, "enum": true,
 	"typedef": true, "define": true, "void": true, "int": true, "char": true, "long": true, "short": true,
@@ -1297,91 +1403,32 @@ var quotedRe = regexp.MustCompile("(?:'|`|\u2018)[^'`\u2018\u2019\\n]+(?:'|\u201
 // again, which is much quicker than splitting. It returns what it could not
 // decide on, which is empty if the last attempt passed.
 func (m *minimizer) tryLearning(w *worker, spans []span, namesOf func(span) map[string]bool) []span {
+	w.keepGoing = true
+	defer func() { w.keepGoing = false }()
 	for len(spans) > 0 && !m.expired() && m.runErr == nil {
 		ok, output := m.try(w, candidate{spans: spans})
 		if ok {
 			return nil
 		}
-		if os.Getenv("BOIL_VERBOSE") != "" {
-			fmt.Printf("Removing %d parts at once failed:\n%s\n", len(spans), summarize(output))
-		}
-		needed := quotedNames(output)
-		badFiles := map[string]bool{}
-		for _, match := range errorFileRe.FindAllStringSubmatch(output, -1) {
-			badFiles[filepath.Clean(match[1])] = true
-		}
-		blamed := m.nearErrors(w.state, output, spans)
-		var byName, byPlace, byFile []span
-		for i, sp := range spans {
-			if !blamed[i] {
-				byPlace = append(byPlace, sp)
-			}
-			if !overlaps(namesOf(sp), needed) && !m.declares(sp, needed) {
-				byName = append(byName, sp)
-			}
-			if !badFiles[sp.path] {
-				byFile = append(byFile, sp)
-			}
-		}
-		if len(byName) < len(spans) {
-			spans = m.withoutUses(spans, byName)
-		} else if len(byPlace) < len(spans) {
-			spans = byPlace
-		} else if len(byFile) < len(spans) {
-			spans = byFile
-		} else {
+		m.explain(fmt.Sprintf("Removing %d parts at once failed", len(spans)), output)
+		guilty, _ := m.newBlamer(w.state, spans, namesOf).in(w).blame(output)
+		if len(guilty) == 0 {
 			return spans
 		}
+		spans = m.without(spans, guilty)
 	}
 	return spans
 }
 
-var errorPlaceRe = regexp.MustCompile(`(?m)^([^\s:]+):(\d+):\d+: (?:fatal )?error:`)
-
-// nearErrors returns which of spans, by index, most likely caused the errors:
-// those that touch the code around an error, or failing that, those in the same
-// function.
-func (m *minimizer) nearErrors(s *state, output string, spans []span) map[int]bool {
-	byPath := map[string][]int{}
-	for i, sp := range spans {
-		byPath[sp.path] = append(byPath[sp.path], i)
+// explain prints why a trial failed in verbose mode.
+func (m *minimizer) explain(what, output string) {
+	if os.Getenv("BOIL_VERBOSE") == "" {
+		return
 	}
-	live := map[string][]int{}
-	guilty := map[int]bool{}
-	for _, match := range errorPlaceRe.FindAllStringSubmatch(output, -1) {
-		path := filepath.Clean(match[1])
-		f := m.files[path]
-		if f == nil || len(byPath[path]) == 0 {
-			continue
-		}
-		if live[path] == nil {
-			live[path] = m.liveIn(s, path)
-		}
-		index := live[path]
-		line, _ := strconv.Atoi(match[2])
-		if line < 1 || line > len(index) {
-			continue
-		}
-		at := index[line-1]
-		touch := func(from, to int) (found bool) {
-			for _, i := range byPath[path] {
-				if spans[i].start < to && from < spans[i].end {
-					guilty[i] = true
-					found = true
-				}
-			}
-			return found
-		}
-		if touch(index[max(0, line-3)], index[min(len(index)-1, line+1)]+1) {
-			continue
-		}
-		for _, u := range f.units {
-			if u.start <= at && at < u.end {
-				touch(u.start, u.end)
-			}
-		}
+	fmt.Printf("%s:\n%s\n", what, summarize(output))
+	if dir := os.Getenv("BOIL_FAILURES"); dir != "" {
+		os.WriteFile(filepath.Join(dir, fmt.Sprintf("%05.0f.txt", 10*time.Since(m.started).Seconds())), []byte(what+"\n"+output), 0644)
 	}
-	return guilty
 }
 
 // withoutUses returns the spans in kept, minus any that define something used by
@@ -1636,7 +1683,7 @@ func (m *minimizer) dropUncompiled(workers []*worker) []span {
 	if m.expired() || m.runErr != nil {
 		return nil
 	}
-	branches, wrappers := m.uncompiled()
+	branches, wrappers := m.uncompiled(m.watch(true, false))
 	if m.opts.Level == LevelDead {
 		// Half an off switch is no use to a later run that could turn it on.
 		branches, wrappers = m.sparingOffSwitches(branches), m.sparingOffSwitches(wrappers)
@@ -1646,14 +1693,20 @@ func (m *minimizer) dropUncompiled(workers []*worker) []span {
 	return wrappers
 }
 
-// dropUnexecuted deletes code that the command compiles but never runs.
-func (m *minimizer) dropUnexecuted(workers []*worker) {
+// dropUnused deletes what one watched run shows to be no use: the branches of #if
+// that this build leaves out, the #if lines around those it always uses, and code
+// that it compiles but never runs.
+func (m *minimizer) dropUnused(workers []*worker) {
 	if m.expired() || m.runErr != nil {
 		return
 	}
-	_, functions := m.unexecuted()
-	m.note("found %d functions that never run", len(functions))
-	// Empty them rather than delete them: something may still mention them.
+	seen := m.watch(true, true)
+	branches, wrappers := m.uncompiled(seen)
+	blocks, functions := m.unexecuted(seen)
+	m.note("found %d branches that aren't compiled, %d #if lines that decide nothing, %d functions and %d blocks that never run",
+		len(branches), len(wrappers), len(functions), len(blocks))
+	m.dropMost(workers, append(branches, wrappers...), noNames)
+	// Empty functions rather than delete them: something may still mention them.
 	// What only they used then goes too.
 	var bodies []span
 	for _, sp := range functions {
@@ -1664,15 +1717,14 @@ func (m *minimizer) dropUnexecuted(workers []*worker) {
 	m.dropMost(workers, bodies, noNames)
 	m.dropDead(workers)
 	m.confirm()
-	if m.opts.Level == LevelFunctions || m.expired() {
-		m.dropUnlinked(workers)
-		return
+	m.redo()
+	if m.opts.Level != LevelFunctions {
+		m.dropMost(workers, m.withoutNeededLabels(blocks), noNames)
+		m.dropDead(workers)
 	}
-	blocks, _ := m.unexecuted()
-	m.note("found %d blocks that never run", len(blocks))
-	m.dropMost(workers, blocks, noNames)
-	m.dropDead(workers)
 	m.dropUnlinked(workers)
+	m.confirm()
+	m.redo()
 }
 
 // body returns what is between the braces of a function.
@@ -1711,74 +1763,97 @@ func (m *minimizer) dropUnlinked(workers []*worker) {
 
 // dropMost deletes all of spans but the few that turn out to be needed.
 func (m *minimizer) dropMost(workers []*worker, spans []span, namesOf func(span) map[string]bool) {
-	// Errors say what was needed. If the program only behaves differently, split the
-	// spans until what matters is found. This is worth doing at once, as it is most of the code.
-	if left := m.tryLearning(workers[0], spans, namesOf); len(left) > 1 {
-		narrow(m, workers, m.split(candidate{spans: left}), func(c candidate) candidate { return c }, func(candidate) {},
-			func(c candidate, _ string) []candidate {
-				if _, lines := m.apply(m.current, c); len(c.spans) == 1 || lines < 12 {
-					m.leftovers = append(m.leftovers, c.spans...) // small, so these can wait
-					return nil
-				}
-				return m.split(c)
-			})
-		m.confirm()
+	m.leftovers = append(m.leftovers, m.narrowDown(workers, m.tryLearning(workers[0], spans, namesOf), namesOf)...)
+}
+
+// narrowDown deletes what it can of spans, which can't all go, though no error
+// says why. It splits them until what matters is found, which is worth doing at
+// once if they are much code. It returns those that stayed.
+func (m *minimizer) narrowDown(workers []*worker, spans []span, namesOf func(span) map[string]bool) (stayed []span) {
+	if len(spans) < 2 {
+		return spans
 	}
+	// Code that belongs together is usually needed together.
+	sort.SliceStable(spans, func(i, j int) bool {
+		if spans[i].path != spans[j].path {
+			return spans[i].path < spans[j].path
+		}
+		return spans[i].start < spans[j].start
+	})
+	_, total := m.apply(m.current, candidate{spans: spans})
+	smallest := max(12, total/500)
+	narrow(m, workers, m.split(candidate{spans: spans}), func(c candidate) candidate { return c }, func(candidate) {},
+		func(c candidate, output string) []candidate {
+			if _, lines := m.apply(m.current, c); len(c.spans) == 1 || lines < smallest {
+				stayed = append(stayed, c.spans...) // small, so these can wait
+				return nil
+			}
+			next, _ := m.apply(m.current, c)
+			if guilty, _ := m.newBlamer(next, c.spans, namesOf).blame(output); len(guilty) > 0 && len(guilty)*2 < len(c.spans) {
+				rest := m.without(c.spans, guilty)
+				for i := range guilty {
+					stayed = append(stayed, c.spans[i])
+				}
+				if len(rest) > 0 {
+					return []candidate{{spans: rest}}
+				}
+				return nil
+			}
+			return m.split(c)
+		})
+	if len(stayed) > 0 {
+		var examples []string
+		for _, sp := range stayed[:min(len(stayed), 12)] {
+			line := sp.start
+			for line < sp.end-1 && m.files[sp.path].infos != nil && m.files[sp.path].infos[line].code == "" {
+				line++
+			}
+			examples = append(examples, fmt.Sprintf("%s:%d %.50s", sp.path, line+1, strings.TrimSpace(m.files[sp.path].lines[line])))
+		}
+		m.note("%d parts stayed, such as\n  %s", len(stayed), strings.Join(examples, "\n  "))
+	}
+	m.confirm()
+	return stayed
 }
 
 // dropDead repeatedly removes everything that has become unreachable. Names that
 // turn out to be needed go into m.learned, so that they aren't tried again.
 func (m *minimizer) dropDead(workers []*worker) {
+	w := workers[0]
+	w.keepGoing = true
+	defer func() { w.keepGoing = false }()
+	learn := func(spans []span) {
+		for _, sp := range spans {
+			for name := range m.definedIn(sp) {
+				m.learned[name] = true
+			}
+		}
+	}
 	for !m.expired() && m.runErr == nil {
-		before := m.accepted - m.reverted
 		spans := m.deadUnits(m.learned)
 		if len(spans) == 0 {
 			return
 		}
-		ok, output := m.try(workers[0], candidate{spans: spans})
-		if !ok {
-			if os.Getenv("BOIL_VERBOSE") != "" {
-				fmt.Printf("Removing %d unused definitions failed:\n%s\n", len(spans), summarize(output))
-			}
-			// Unlike tryLearning, also bring back whatever the needed code uses.
-			names := quotedNames(output)
-			for name := range names {
-				m.learned[name] = true
-			}
-			if len(m.deadUnits(m.learned)) < len(spans) {
-				continue
-			}
-			restore := func(wanted func(span) bool) {
-				for _, sp := range spans {
-					if wanted(sp) {
-						for name := range m.definedIn(sp) {
-							m.learned[name] = true
-						}
-					}
-				}
-			}
-			restore(func(sp span) bool { return m.declares(sp, names) })
-			if len(m.deadUnits(m.learned)) < len(spans) {
-				continue
-			}
-			badFiles := map[string]bool{}
-			for _, match := range errorFileRe.FindAllStringSubmatch(output, -1) {
-				badFiles[filepath.Clean(match[1])] = true
-			}
-			restore(func(sp span) bool { return badFiles[sp.path] })
-			if len(m.deadUnits(m.learned)) < len(spans) {
-				continue
-			}
-			for _, sp := range spans {
-				for name := range m.definedIn(sp) {
-					m.learned[name] = true
-				}
-			}
-			m.leftovers = append(m.leftovers, spans...)
-			return
+		if _, weight := m.apply(m.current, candidate{spans: spans}); weight == 0 {
+			learn(spans) // each is tied to something that stays
+			continue
 		}
-		if m.accepted-m.reverted == before {
-			return
+		ok, output := m.try(w, candidate{spans: spans})
+		if ok {
+			continue
 		}
+		m.explain(fmt.Sprintf("Removing %d unused definitions failed", len(spans)), output)
+		// Also bring back whatever the needed code uses.
+		for name := range quotedNames(output) {
+			m.learned[name] = true
+		}
+		guilty, _ := m.newBlamer(w.state, spans, m.definedIn).in(w).blame(output)
+		for i := range guilty {
+			learn(spans[i : i+1])
+		}
+		if len(m.deadUnits(m.learned)) < len(spans) {
+			continue
+		}
+		learn(m.narrowDown(workers, spans, m.definedIn))
 	}
 }

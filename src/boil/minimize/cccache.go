@@ -24,6 +24,8 @@ const (
 	cacheEnv  = "BOIL_CC_CACHE"
 	errorsEnv = "BOIL_CC_ERRORS"
 	exactEnv  = "BOIL_CC_EXACT" // keep -O and -g
+
+	keepGoingEnv = "BOIL_MAKE_KEEP_GOING" // an option for make
 )
 
 // installShims writes the stand-ins and returns the environment to run with.
@@ -51,7 +53,7 @@ func installShims(dir string) ([]string, error) {
 	if real, err := exec.LookPath("make"); err == nil {
 		script := fmt.Sprintf(`#!/bin/sh
 if [ -z "$%[1]s" ] || [ -n "$BOIL_IN_MAKE" ]; then exec '%[2]s' "$@"; fi
-BOIL_IN_MAKE=1 '%[2]s' "$@" 2>>"$%[1]s"
+BOIL_IN_MAKE=1 '%[2]s' $%[3]s "$@" 2>>"$%[1]s"
 code=$?
 if [ $code != 0 ]; then
 	# Make stops at the first missing file. A dry run that keeps going names them all.
@@ -59,7 +61,7 @@ if [ $code != 0 ]; then
 fi
 cat "$%[1]s" >&2
 exit $code
-`, errorsEnv, real)
+`, errorsEnv, real, keepGoingEnv)
 		if err := os.WriteFile(filepath.Join(bin, "make"), []byte(script), 0755); err != nil {
 			return nil, err
 		}
@@ -78,17 +80,17 @@ func ShimMain(args []string) int {
 	compiler, rest := args[0], args[1:]
 	cache := os.Getenv(cacheEnv)
 	plan, ok := parseCompile(rest)
+	if trace := os.Getenv(traceEnv); trace != "" && ok {
+		for _, source := range plan.sources {
+			traceCompile(trace, compiler, plan.flags, source)
+		}
+	}
 	if os.Getenv(coverEnv) != "" {
 		args := append(append([]string{}, rest...), "--coverage", "-O0")
 		if ok && plan.compileOnly {
 			return runTool(compiler, args)
 		}
 		return linkLoosely(compiler, args)
-	}
-	if trace := os.Getenv(traceEnv); trace != "" && ok {
-		for _, source := range plan.sources {
-			traceCompile(trace, compiler, plan.flags, source)
-		}
 	}
 	if dir := os.Getenv(symbolsEnv); dir != "" {
 		if code, handled := linkTraced(dir, cache, compiler, rest, plan, ok); handled {
@@ -382,13 +384,16 @@ func runTool(name string, args []string) int {
 	return exitCode(err)
 }
 
+// compileMark comes before the errors of each compiler run.
+const compileMark = "=== compiler errors"
+
 func recordError(messages []byte) {
 	path := os.Getenv(errorsEnv)
 	if path == "" {
 		return
 	}
 	if f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644); err == nil {
-		f.Write(messages)
+		f.Write(append([]byte(compileMark+"\n"), messages...)) // at once, as others may be writing
 		f.Close()
 	}
 }
