@@ -95,7 +95,7 @@ that mention a path inside this repo (it assumes a checkout named `boiler`).
 
 ## Results
 
-- [results-15min.md](results-15min.md): all five tasks, three arms
+- [results-15min.md](results-15min.md): all five tasks, three groups
 
 The ones below are from an earlier version, in which subjects had to write their own checks.
 They can't be compared with the one above. Commit 07699d9 has the code for them.
