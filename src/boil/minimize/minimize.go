@@ -115,6 +115,8 @@ type minimizer struct {
 	version   int
 	pending   []candidate // accepted since the last clean check
 	confirmed *state
+	earlier   []step // the confirmed states before this one
+	stepped   bool   // whether the confirmed state was ever taken back
 	failed    map[string]bool
 	trials    int
 	accepted  int
@@ -240,6 +242,7 @@ func Run(opts Options) error {
 
 	err = m.minimize(unread)
 	m.confirm()
+	m.verify()
 	if writeErr := m.writeBack(); writeErr != nil {
 		return writeErr
 	}
@@ -750,7 +753,14 @@ func (w *worker) runOutput() (bool, string) {
 	return false, err.Error() + "\n" + string(data) + "\n" + string(compiler)
 }
 
-func (m *minimizer) cleanCheck(s *state) (bool, string) {
+// cleanCheck builds a state from nothing with the project's own flags, and then
+// repeats the command, as a program that reads memory it never set may fail only
+// sometimes.
+func (m *minimizer) cleanCheck(s *state) (bool, string) { return m.checkOften(s, 5, 2*time.Second) }
+
+// checkOften is cleanCheck with up to so many runs, or fewer once the repeats
+// have taken longer than patience.
+func (m *minimizer) checkOften(s *state, runs int, patience time.Duration) (bool, string) {
 	w, err := m.newWorker(s)
 	if err != nil {
 		return false, err.Error()
@@ -759,8 +769,12 @@ func (m *minimizer) cleanCheck(s *state) (bool, string) {
 	w.exact = true
 	started := time.Now()
 	ok, output := w.run()
+	ran := 1
+	for again := time.Now(); ok && ran < runs && time.Since(again) < patience; ran++ {
+		ok, output = w.run()
+	}
 	m.cleanTime = time.Since(started)
-	m.note("clean check: %v", ok)
+	m.note("clean check, %d runs: %v", ran, ok)
 	if !ok && os.Getenv("BOIL_VERBOSE") != "" {
 		fmt.Printf("A clean build with the project's own flags failed:\n%s\n", tail(output, 1500))
 	}
@@ -1114,6 +1128,43 @@ func (m *minimizer) tryOnce(w *worker, c candidate) (ok, raced bool, output stri
 	return true, false, ""
 }
 
+// A step is a confirmed state, and what was deleted after it to get the next one.
+type step struct {
+	state *state
+	then  []candidate
+}
+
+// accept makes next the confirmed state. These deletions lead to it.
+func (m *minimizer) accept(next *state, by []candidate) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.earlier = append(m.earlier, step{m.confirmed, append([]candidate{}, by...)})
+	m.confirmed = next
+}
+
+// stepBack returns to the confirmed state before this one, which turned out to
+// fail sometimes. What was deleted since is to be confirmed again.
+func (m *minimizer) stepBack() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	last := m.earlier[len(m.earlier)-1]
+	m.earlier = m.earlier[:len(m.earlier)-1]
+	m.confirmed, m.stepped = last.state, true
+	m.pending = append(append([]candidate{}, last.then...), m.pending...)
+	m.note("the confirmed state fails sometimes: back to the one before")
+}
+
+// verify checks the result more often than the states on the way to it.
+func (m *minimizer) verify() {
+	for len(m.earlier) > 0 && m.runErr == nil {
+		if ok, _ := m.checkOften(m.confirmed, 12, min(max(5*time.Second, time.Until(m.final)/2), 20*time.Second)); ok {
+			break
+		}
+		m.stepBack()
+		m.confirm()
+	}
+}
+
 // confirm checks the accepted deletions with a clean build and the project's own
 // compiler flags, and undoes whatever only passed without those.
 func (m *minimizer) confirm() {
@@ -1121,9 +1172,8 @@ func (m *minimizer) confirm() {
 	for len(m.pending) > 0 {
 		ok, output := m.cleanCheck(m.current)
 		if ok {
-			m.mu.Lock()
-			m.confirmed, m.pending = m.current, nil
-			m.mu.Unlock()
+			m.accept(m.current, m.pending)
+			m.pending = nil
 			break
 		}
 		why = output
@@ -1150,10 +1200,15 @@ func (m *minimizer) confirm() {
 				high, why = mid, output
 			}
 		}
-		good := upTo(low)
-		m.mu.Lock()
-		m.confirmed = good
-		m.mu.Unlock()
+		if low > 0 {
+			m.accept(upTo(low), m.pending[:low])
+		} else if len(m.earlier) > 0 {
+			// Perhaps this deletion isn't at fault, but one that passed by luck.
+			if ok, _ := m.cleanCheck(m.confirmed); !ok {
+				m.stepBack()
+				continue
+			}
+		}
 		m.failed[m.pending[low].key()] = true
 		m.reverted++
 		if len(m.pending[low].spans) > 1 {
@@ -1166,7 +1221,7 @@ func (m *minimizer) confirm() {
 		}
 		m.version++
 	}
-	m.writeBack()
+	m.writeTree(false)
 }
 
 // redo finds which part of an undone deletion was at fault, and does the rest. It
@@ -1197,10 +1252,9 @@ func (m *minimizer) redo() {
 				m.note("clean trial of %d lines in %d parts: %v", lines, len(next.spans), ok)
 				if ok {
 					m.keep(candidate{spans: next.spans})
-					m.mu.Lock()
-					m.confirmed, m.pending = m.current, nil
-					m.mu.Unlock()
-					m.writeBack()
+					m.accept(m.current, m.pending)
+					m.pending = nil
+					m.writeTree(false)
 					continue
 				}
 			}
@@ -1225,18 +1279,30 @@ func (m *minimizer) redo() {
 	}
 }
 
-// writeBack puts the last confirmed state into the real working tree.
-func (m *minimizer) writeBack() error {
+// writeBack puts the last confirmed state into the real working tree, for good.
+func (m *minimizer) writeBack() error { return m.writeTree(true) }
+
+// writeTree does that. Until the last time it leaves files without lines to read
+// (symlinks, binary files), as the working tree has the only copy of them.
+func (m *minimizer) writeTree(last bool) error {
 	real := &worker{m: m, dir: m.root}
 	for _, path := range m.paths {
 		target := filepath.Join(m.root, path)
+		whole := m.files[path].lines == nil || m.files[path].mode&fs.ModeSymlink != 0
 		if m.confirmed.gone[path] {
-			os.Remove(target)
+			if last || !whole {
+				os.Remove(target)
+			}
 		} else if m.confirmed.dead[path] != nil {
 			text := m.render(path, m.confirmed)
 			if old, err := os.ReadFile(target); err == nil && string(old) == text {
 				continue
 			}
+			if err := real.write(path, m.confirmed); err != nil {
+				return err
+			}
+		} else if m.stepped && !whole {
+			// An earlier call may have deleted some of it.
 			if err := real.write(path, m.confirmed); err != nil {
 				return err
 			}
