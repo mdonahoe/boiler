@@ -1,0 +1,15 @@
+{
+  "source": "example_repos/bash/before",
+  "prepare": "bench/tasks/bash/prepare.sh",
+  "vendored": [],
+  "features": [
+    "`make bash` builds the `bash` binary. (The project is already configured. `make -j4 bash` takes about 20 seconds from scratch.)",
+    "Running non-interactive scripts, with `./bash -c SCRIPT` or `./bash FILE`: variables, quoting, parameter expansion (defaults, trimming, length), arithmetic, command substitution, globs, word splitting, tilde expansion, pipelines, lists, redirections, here-documents and here-strings, subshells, functions, `if`/`for`/`while`/`until`/`case`, background jobs with `wait`, traps, `set -e/-u/-x/-f`, and the exit status of all of these, including for syntax errors.",
+    "The builtins such scripts need: `echo printf test [ read cd pwd set shift unset export readonly local return break continue exit eval . exec trap wait kill command type umask let true false :`."
+  ],
+  "not_needed": [
+    "Interactive use: prompts, line editing (readline), history, completion, interactive job control, startup files.",
+    "Arrays, `[[ ]]`, extended globs, brace expansion, `select`, coprocesses, process substitution, `${x//a/b}` and case-changing expansions, restricted mode, POSIX mode, `getopts`, loadable builtins, network redirections.",
+    "Translations, debugging and malloc statistics, help text, documentation, examples, bash's own test suite, support for other platforms, and re-running configure."
+  ]
+}

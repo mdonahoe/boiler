@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1050 524" font-family="system-ui, sans-serif" font-size="12" fill="#374151">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="16" y="26" font-size="16" font-weight="600" fill="#111827">SQLite, 15 minutes: lines left</text>
+<line x1="16" x2="38" y1="48" y2="48" stroke="#c2410c" stroke-width="2"/>
+<text x="44" y="52">without boil</text>
+<line x1="141" x2="163" y1="48" y2="48" stroke="#1d4ed8" stroke-width="2"/>
+<text x="169" y="52">with boil</text>
+<circle cx="271" cy="48" r="4.5" fill="#374151" stroke="#374151" stroke-width="1.5"/>
+<text x="282" y="52">passes every hidden test</text>
+<circle cx="456" cy="48" r="4.5" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+<text x="467" y="52">broken or breaks a rule</text>
+<text x="16" y="76">Lines left (log scale)</text>
+<line x1="70" x2="470" y1="440.2" y2="440.2" stroke="#e5e7eb"/>
+<text x="62" y="444.2" text-anchor="end">50,000</text>
+<line x1="70" x2="470" y1="359.4" y2="359.4" stroke="#e5e7eb"/>
+<text x="62" y="363.4" text-anchor="end">100,000</text>
+<line x1="70" x2="470" y1="278.5" y2="278.5" stroke="#e5e7eb"/>
+<text x="62" y="282.5" text-anchor="end">200,000</text>
+<line x1="70" x2="470" y1="171.6" y2="171.6" stroke="#e5e7eb"/>
+<text x="62" y="175.6" text-anchor="end">500,000</text>
+<line x1="70" x2="470" y1="90.7" y2="90.7" stroke="#e5e7eb"/>
+<text x="62" y="94.7" text-anchor="end">1,000,000</text>
+<text x="70.0" y="484" text-anchor="middle">0</text>
+<text x="128.3" y="484" text-anchor="middle">200</text>
+<text x="186.7" y="484" text-anchor="middle">400</text>
+<text x="245.0" y="484" text-anchor="middle">600</text>
+<text x="303.4" y="484" text-anchor="middle">800</text>
+<text x="361.7" y="484" text-anchor="middle">1,000</text>
+<text x="420.1" y="484" text-anchor="middle">1,200</text>
+<line x1="70" x2="470" y1="464" y2="464" stroke="#6b7280"/>
+<text x="270.0" y="508" text-anchor="middle">Cost so far, in thousands of input-token equivalents</text>
+<path d="M70.0,100.3H317.7V433.7H350.6V433.9H384.8V438.0" fill="none" stroke="#c2410c" stroke-width="1.5" opacity="0.55"/>
+<circle cx="317.7" cy="433.7" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 52,873 lines, 10.2 min, 1011/1071</title></circle>
+<circle cx="350.6" cy="433.9" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 52,772 lines, 13.3 min, 1011/1071</title></circle>
+<circle cx="384.8" cy="438.0" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 50,979 lines, 14.4 min, 1011/1071</title></circle>
+<path d="M70.0,100.3H183.2V204.3H393.2V214.0H438.1V427.8H451.0V214.0" fill="none" stroke="#c2410c" stroke-width="1.5" opacity="0.55"/>
+<circle cx="183.2" cy="204.3" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#c2410c"><title>raw: 377,602 lines, 6.2 min, 1071/1071</title></circle>
+<circle cx="393.2" cy="214.0" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#c2410c"><title>raw: 347,472 lines, 13.0 min, 1071/1071</title></circle>
+<circle cx="438.1" cy="427.8" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 55,618 lines, 14.5 min, 364/1071, invalid</title></circle>
+<circle cx="451.0" cy="214.0" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#c2410c"><title>raw: 347,472 lines, 14.8 min, 1071/1071</title></circle>
+<path d="M70.0,100.3H357.9V414.7H382.0V414.7H387.6V414.9H393.4V415.0" fill="none" stroke="#c2410c" stroke-width="1.5" opacity="0.55"/>
+<circle cx="357.9" cy="414.7" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 62,244 lines, 13.9 min, 747/1071, invalid</title></circle>
+<circle cx="382.0" cy="414.7" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 62,244 lines, 14.4 min, 747/1071</title></circle>
+<circle cx="387.6" cy="414.9" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 62,145 lines, 14.6 min, 747/1071</title></circle>
+<circle cx="393.4" cy="415.0" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 62,058 lines, 14.7 min, 747/1071</title></circle>
+<path d="M70.0,100.3H154.3V270.0H175.5V292.4H190.7V318.0" fill="none" stroke="#1d4ed8" stroke-width="1.5" opacity="0.55"/>
+<circle cx="154.3" cy="270.0" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#1d4ed8"><title>boil: 215,179 lines, 6.5 min, 1071/1071</title></circle>
+<circle cx="175.5" cy="292.4" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#1d4ed8"><title>boil: 177,490 lines, 8.7 min, 1071/1071</title></circle>
+<circle cx="190.7" cy="318.0" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#1d4ed8"><title>boil: 142,578 lines, 11.1 min, 1071/1071</title></circle>
+<path d="M70.0,100.3H136.8V269.1H146.0V301.0H150.5V352.9H154.5V353.1" fill="none" stroke="#1d4ed8" stroke-width="1.5" opacity="0.55"/>
+<circle cx="136.8" cy="269.1" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#1d4ed8"><title>boil: 216,791 lines, 6.7 min, 1071/1071</title></circle>
+<circle cx="146.0" cy="301.0" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#1d4ed8"><title>boil: 164,874 lines, 8.3 min, 1071/1071</title></circle>
+<circle cx="150.5" cy="352.9" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 105,714 lines, 11.7 min, 1069/1071</title></circle>
+<circle cx="154.5" cy="353.1" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 105,535 lines, 13.8 min, 1069/1071</title></circle>
+<path d="M70.0,100.3H108.8V106.4H215.0V337.6H219.5V412.7H225.5V413.0H230.6V413.4H243.5V413.9H249.6V417.7H249.6V419.5H254.6V419.6" fill="none" stroke="#1d4ed8" stroke-width="1.5" opacity="0.55"/>
+<circle cx="108.8" cy="106.4" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#1d4ed8"><title>boil: 874,047 lines, 4.0 min, 1071/1071</title></circle>
+<circle cx="215.0" cy="337.6" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#1d4ed8"><title>boil: 120,489 lines, 7.8 min, 1071/1071</title></circle>
+<circle cx="219.5" cy="412.7" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 63,305 lines, 9.4 min, 997/1071</title></circle>
+<circle cx="225.5" cy="413.0" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 63,128 lines, 10.6 min, 997/1071</title></circle>
+<circle cx="230.6" cy="413.4" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 62,910 lines, 12.2 min, 997/1071</title></circle>
+<circle cx="243.5" cy="413.9" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 62,664 lines, 12.8 min, 997/1071</title></circle>
+<circle cx="249.6" cy="417.7" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 60,624 lines, 13.1 min, 997/1071</title></circle>
+<circle cx="249.6" cy="419.5" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 59,701 lines, 13.3 min, 997/1071</title></circle>
+<circle cx="254.6" cy="419.6" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 59,693 lines, 13.9 min, 997/1071</title></circle>
+<line x1="630" x2="1030" y1="440.2" y2="440.2" stroke="#e5e7eb"/>
+<text x="622" y="444.2" text-anchor="end">50,000</text>
+<line x1="630" x2="1030" y1="359.4" y2="359.4" stroke="#e5e7eb"/>
+<text x="622" y="363.4" text-anchor="end">100,000</text>
+<line x1="630" x2="1030" y1="278.5" y2="278.5" stroke="#e5e7eb"/>
+<text x="622" y="282.5" text-anchor="end">200,000</text>
+<line x1="630" x2="1030" y1="171.6" y2="171.6" stroke="#e5e7eb"/>
+<text x="622" y="175.6" text-anchor="end">500,000</text>
+<line x1="630" x2="1030" y1="90.7" y2="90.7" stroke="#e5e7eb"/>
+<text x="622" y="94.7" text-anchor="end">1,000,000</text>
+<text x="630.0" y="484" text-anchor="middle">0</text>
+<text x="758.7" y="484" text-anchor="middle">5</text>
+<text x="887.4" y="484" text-anchor="middle">10</text>
+<text x="1016.1" y="484" text-anchor="middle">15</text>
+<line x1="630" x2="1030" y1="464" y2="464" stroke="#6b7280"/>
+<text x="830.0" y="508" text-anchor="middle">Minutes</text>
+<path d="M630.0,100.3H892.5V433.7H972.3V433.9H1000.7V438.0" fill="none" stroke="#c2410c" stroke-width="1.5" opacity="0.55"/>
+<circle cx="892.5" cy="433.7" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 52,873 lines, 10.2 min, 1011/1071</title></circle>
+<circle cx="972.3" cy="433.9" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 52,772 lines, 13.3 min, 1011/1071</title></circle>
+<circle cx="1000.7" cy="438.0" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 50,979 lines, 14.4 min, 1011/1071</title></circle>
+<path d="M630.0,100.3H789.6V204.3H964.6V214.0H1003.2V427.8H1011.0V214.0" fill="none" stroke="#c2410c" stroke-width="1.5" opacity="0.55"/>
+<circle cx="789.6" cy="204.3" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#c2410c"><title>raw: 377,602 lines, 6.2 min, 1071/1071</title></circle>
+<circle cx="964.6" cy="214.0" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#c2410c"><title>raw: 347,472 lines, 13.0 min, 1071/1071</title></circle>
+<circle cx="1003.2" cy="427.8" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 55,618 lines, 14.5 min, 364/1071, invalid</title></circle>
+<circle cx="1011.0" cy="214.0" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#c2410c"><title>raw: 347,472 lines, 14.8 min, 1071/1071</title></circle>
+<path d="M630.0,100.3H987.8V414.7H1000.7V414.7H1005.8V414.9H1008.4V415.0" fill="none" stroke="#c2410c" stroke-width="1.5" opacity="0.55"/>
+<circle cx="987.8" cy="414.7" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 62,244 lines, 13.9 min, 747/1071, invalid</title></circle>
+<circle cx="1000.7" cy="414.7" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 62,244 lines, 14.4 min, 747/1071</title></circle>
+<circle cx="1005.8" cy="414.9" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 62,145 lines, 14.6 min, 747/1071</title></circle>
+<circle cx="1008.4" cy="415.0" r="4.5" stroke="#c2410c" stroke-width="1.5" fill="#ffffff"><title>raw: 62,058 lines, 14.7 min, 747/1071</title></circle>
+<path d="M630.0,100.3H797.3V270.0H853.9V292.4H915.7V318.0" fill="none" stroke="#1d4ed8" stroke-width="1.5" opacity="0.55"/>
+<circle cx="797.3" cy="270.0" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#1d4ed8"><title>boil: 215,179 lines, 6.5 min, 1071/1071</title></circle>
+<circle cx="853.9" cy="292.4" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#1d4ed8"><title>boil: 177,490 lines, 8.7 min, 1071/1071</title></circle>
+<circle cx="915.7" cy="318.0" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#1d4ed8"><title>boil: 142,578 lines, 11.1 min, 1071/1071</title></circle>
+<path d="M630.0,100.3H802.5V269.1H843.6V301.0H931.2V352.9H985.2V353.1" fill="none" stroke="#1d4ed8" stroke-width="1.5" opacity="0.55"/>
+<circle cx="802.5" cy="269.1" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#1d4ed8"><title>boil: 216,791 lines, 6.7 min, 1071/1071</title></circle>
+<circle cx="843.6" cy="301.0" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#1d4ed8"><title>boil: 164,874 lines, 8.3 min, 1071/1071</title></circle>
+<circle cx="931.2" cy="352.9" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 105,714 lines, 11.7 min, 1069/1071</title></circle>
+<circle cx="985.2" cy="353.1" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 105,535 lines, 13.8 min, 1069/1071</title></circle>
+<path d="M630.0,100.3H733.0V106.4H830.8V337.6H872.0V412.7H902.8V413.0H944.0V413.4H959.5V413.9H967.2V417.7H972.3V419.5H987.8V419.6" fill="none" stroke="#1d4ed8" stroke-width="1.5" opacity="0.55"/>
+<circle cx="733.0" cy="106.4" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#1d4ed8"><title>boil: 874,047 lines, 4.0 min, 1071/1071</title></circle>
+<circle cx="830.8" cy="337.6" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#1d4ed8"><title>boil: 120,489 lines, 7.8 min, 1071/1071</title></circle>
+<circle cx="872.0" cy="412.7" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 63,305 lines, 9.4 min, 997/1071</title></circle>
+<circle cx="902.8" cy="413.0" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 63,128 lines, 10.6 min, 997/1071</title></circle>
+<circle cx="944.0" cy="413.4" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 62,910 lines, 12.2 min, 997/1071</title></circle>
+<circle cx="959.5" cy="413.9" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 62,664 lines, 12.8 min, 997/1071</title></circle>
+<circle cx="967.2" cy="417.7" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 60,624 lines, 13.1 min, 997/1071</title></circle>
+<circle cx="972.3" cy="419.5" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 59,701 lines, 13.3 min, 997/1071</title></circle>
+<circle cx="987.8" cy="419.6" r="4.5" stroke="#1d4ed8" stroke-width="1.5" fill="#ffffff"><title>boil: 59,693 lines, 13.9 min, 997/1071</title></circle>
+</svg>

@@ -1,0 +1,15 @@
+{
+  "source": "example_repos/tree-sitter/before",
+  "vendored": [
+    "grammars/*"
+  ],
+  "features": [
+    "`make tree_print` builds the `tree_print` binary.",
+    "`./tree_print FILE QUERY` parses a C (.c, .h) or Python (.py) file and prints the text of each captured node. Any valid tree-sitter query must keep working, on any C or Python file, including files with syntax errors.",
+    "An invalid query or an unreadable file exits non-zero."
+  ],
+  "not_needed": [
+    "Printing the whole syntax tree (running without QUERY), and `--json`.",
+    "Everything else: other language bindings, the CLI, WASM, incremental re-parsing, docs, packaging, other build systems, the shared library and install targets."
+  ]
+}

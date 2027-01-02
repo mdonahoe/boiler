@@ -6,15 +6,21 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/mdonahoe/boiler/src/boil/core"
 	"github.com/mdonahoe/boiler/src/boil/handlers"
+	"github.com/mdonahoe/boiler/src/boil/minimize"
 )
 
 // Version is set at build time via -ldflags
 var Version = "dev"
 
 func main() {
+	if len(os.Args) > 2 && os.Args[1] == minimize.ShimFlag {
+		os.Exit(minimize.ShimMain(os.Args[2:]))
+	}
+
 	// Define flags
 	version := flag.Bool("version", false, "print version and exit")
 	n := flag.Int("n", 0, "number of iterations")
@@ -32,6 +38,16 @@ func main() {
 	hard := flag.Bool("hard", false, "delete all files in the repo before starting the boiling session")
 	soft := flag.Bool("soft", false, "pick a random file and clear its content before starting the boiling session")
 	search := flag.Bool("search", false, "find minimal set of lines (not files) that satisfies tests")
+	minimizeMode := flag.Bool("minimize", false, "delete as much code as possible while the command keeps passing")
+	keep := flag.String("keep", "", "with --minimize: comma-separated files, directories or globs that must not change")
+	level := flag.String("level", minimize.LevelFunctions, "with --minimize: dead, switches, functions, blocks or lines (safest to most aggressive)")
+	limit := flag.Duration("time", 8*time.Minute, "with --minimize: stop after this long")
+	sameAs := flag.String("same-output-as", "", "with --minimize: the command must also print exactly what it prints at this commit")
+	cut := flag.String("cut", "", "after --minimize: delete these names or files, their uses, and what only they needed (comma-separated)")
+	need := flag.String("need", "", "after --minimize: stop suggesting these names (comma-separated)")
+	sweep := flag.Bool("sweep", false, "after an edit by hand: delete whatever the edit left unused. Give it your check command the first time")
+	suggest := flag.Bool("suggest", false, "after --minimize: show which names to cut to free the most code")
+	jobs := flag.Int("jobs", 0, "with --minimize: number of parallel trials (default: number of CPUs)")
 	ignoreDirty := flag.Bool("ignore-dirty", false, "Allow boiling of git additions, even though they might get lost")
 
 	// Parse flags
@@ -84,6 +100,47 @@ func main() {
 
 	// Remaining args are the command
 	command := flag.Args()
+
+	if *cut != "" || *need != "" || *suggest || *sweep {
+		var err error
+		cutLimit := 100 * time.Second // callers often have a time limit of two minutes
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "time" {
+				cutLimit = *limit
+			}
+		})
+		switch {
+		case *cut != "":
+			err = minimize.Cut(strings.Split(*cut, ","), cutLimit)
+		case *need != "":
+			err = minimize.Need(strings.Split(*need, ","))
+		case *sweep:
+			options := minimize.Options{Command: command, Limit: cutLimit, SameAs: *sameAs}
+			if *keep != "" {
+				options.Keep = strings.Split(*keep, ",")
+			}
+			err = minimize.Sweep(options)
+		default:
+			err = minimize.Suggest()
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	if *minimizeMode {
+		options := minimize.Options{Command: command, Level: *level, Limit: *limit, Jobs: *jobs, SameAs: *sameAs}
+		if *keep != "" {
+			options.Keep = strings.Split(*keep, ",")
+		}
+		if err := minimize.Run(options); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 
 	// Validate hard/soft modes
 	if *hard && *soft {

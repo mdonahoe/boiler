@@ -1,0 +1,59 @@
+{
+ "task": "sqlite",
+ "points": [
+  {
+   "commit": "7bcc353077",
+   "message": "original",
+   "minutes": 0,
+   "cost": 0,
+   "lines": 921112,
+   "files": 2213,
+   "valid": true,
+   "violations": [],
+   "passed": 1071,
+   "total": 1071,
+   "failures": []
+  },
+  {
+   "commit": "bd53744878",
+   "message": "Delete files the sqlite3d build does not use",
+   "minutes": 6.5,
+   "cost": 288998,
+   "lines": 215179,
+   "files": 329,
+   "valid": true,
+   "violations": [],
+   "passed": 1071,
+   "total": 1071,
+   "failures": []
+  },
+  {
+   "commit": "57f6e3a860",
+   "message": "Trim the build to what sqlite3d uses",
+   "minutes": 8.7,
+   "cost": 361712,
+   "lines": 177490,
+   "files": 162,
+   "valid": true,
+   "violations": [],
+   "passed": 1071,
+   "total": 1071,
+   "failures": []
+  },
+  {
+   "commit": "6ca2b0bd02",
+   "message": "Cut extensions, commands and unused features",
+   "minutes": 11.1,
+   "cost": 413598,
+   "lines": 142578,
+   "files": 136,
+   "valid": true,
+   "violations": [],
+   "passed": 1071,
+   "total": 1071,
+   "failures": []
+  }
+ ],
+ "minutes": 15.5,
+ "cost": 525543
+}

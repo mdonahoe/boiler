@@ -1,0 +1,18 @@
+{
+  "repository": "https://github.com/jqlang/jq",
+  "tag": "jq-1.8.1",
+  "commit": "4467af7068b1bcd7f882defff6e7ea674c5357f4",
+  "prepare": "bench/tasks/jq/prepare.sh",
+  "vendored": [],
+  "features": [
+    "`make jq` builds the `jq` binary.",
+    "`jq .`, with exactly that one argument, reads any number of JSON values from standard input and prints each one formatted, exactly as it does now. The output goes to a pipe or file, so it has no colour.",
+    "All JSON must keep working: nesting, very large and precise numbers, escapes, Unicode, repeated keys, and the non-standard `nan`.",
+    "Input that isn't valid JSON gives the same output, error message and exit status as now, including anything printed before the error."
+  ],
+  "not_needed": [
+    "Every other filter, and every command line option. The filter language itself can go: only `.` is ever used.",
+    "Reading from files, colour, streaming, sequences, modules, environment variables, dates, maths and regular expressions.",
+    "Documentation, jq's own test suite, the library interface, the autotools build, and support for other platforms."
+  ]
+}

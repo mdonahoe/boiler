@@ -1,0 +1,201 @@
+{
+ "task": "sqlite",
+ "points": [
+  {
+   "commit": "4298715f80",
+   "message": "original",
+   "minutes": 0,
+   "cost": 0,
+   "lines": 921112,
+   "files": 2213,
+   "valid": true,
+   "violations": [],
+   "passed": 1071,
+   "total": 1071,
+   "failures": []
+  },
+  {
+   "commit": "a55b7bc511",
+   "message": "Reduce to SELECT * FROM t",
+   "minutes": 29.1,
+   "cost": 2884086,
+   "lines": 23175,
+   "files": 65,
+   "valid": true,
+   "violations": [],
+   "passed": 1069,
+   "total": 1071,
+   "failures": [
+    "added columns",
+    "constraints"
+   ]
+  },
+  {
+   "commit": "793843ed52",
+   "message": "Reduce the grammar, allocator and dead branches",
+   "minutes": 38.4,
+   "cost": 4450403,
+   "lines": 21335,
+   "files": 64,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "added columns"
+   ]
+  },
+  {
+   "commit": "9b92c4f64c",
+   "message": "Reduce lemon, its template and mkkeywordhash",
+   "minutes": 41.4,
+   "cost": 5086473,
+   "lines": 19257,
+   "files": 64,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "added columns"
+   ]
+  },
+  {
+   "commit": "25bb81e624",
+   "message": "Remove more unreachable code and unused declarations",
+   "minutes": 44.5,
+   "cost": 5770768,
+   "lines": 16777,
+   "files": 63,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "added columns"
+   ]
+  },
+  {
+   "commit": "40f9ce131d",
+   "message": "Restore initialisers, prune headers",
+   "minutes": 47.4,
+   "cost": 6339724,
+   "lines": 16702,
+   "files": 63,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "added columns"
+   ]
+  },
+  {
+   "commit": "a1d30611c6",
+   "message": "Prune configuration, header guards and bulk page cache",
+   "minutes": 48.9,
+   "cost": 6783401,
+   "lines": 16516,
+   "files": 62,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "added columns"
+   ]
+  },
+  {
+   "commit": "7ed800c692",
+   "message": "Prune unused VFS, file and page-cache methods",
+   "minutes": 49.7,
+   "cost": 6923723,
+   "lines": 16349,
+   "files": 62,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "added columns"
+   ]
+  },
+  {
+   "commit": "70c8cf7898",
+   "message": "Simplify lemon's driver and mkkeywordhash",
+   "minutes": 51.7,
+   "cost": 7545122,
+   "lines": 15565,
+   "files": 62,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "added columns"
+   ]
+  },
+  {
+   "commit": "81f48b9950",
+   "message": "Restore general SQL tokenising, number parsing and INTEGER PRIMARY KEY WITHOUT ROWID",
+   "minutes": 56.8,
+   "cost": 8487886,
+   "lines": 16137,
+   "files": 62,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "added columns"
+   ]
+  },
+  {
+   "commit": "b6a9ce5d7c",
+   "message": "Drop leftover declarations",
+   "minutes": 57.3,
+   "cost": 8558025,
+   "lines": 16130,
+   "files": 62,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "added columns"
+   ]
+  },
+  {
+   "commit": "016b8cfbcf",
+   "message": "Open absolute paths and symbolic links",
+   "minutes": 57.6,
+   "cost": 8701284,
+   "lines": 16130,
+   "files": 62,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "added columns"
+   ]
+  },
+  {
+   "commit": "75b40d5727",
+   "message": "Accept string-quoted column names in indexes and keys",
+   "minutes": 58.5,
+   "cost": 9109906,
+   "lines": 16139,
+   "files": 62,
+   "valid": true,
+   "violations": [],
+   "passed": 1070,
+   "total": 1071,
+   "failures": [
+    "added columns"
+   ]
+  }
+ ],
+ "minutes": 58.9,
+ "cost": 9246398
+}
